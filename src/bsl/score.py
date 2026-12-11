@@ -1,0 +1,85 @@
+import json, sys, time, uuid
+from datetime import datetime, timezone
+from pathlib import Path
+
+import joblib, polars as pl, pyarrow.dataset as ds, pyarrow.parquet as pq, yaml
+
+from features import to_matrix
+
+FEAT, OUT = Path("data/features"), Path("data/output")
+RUNS, MODELS = Path("data/runs"), Path("models")
+BATCH = 100_000
+
+
+def now():
+    return datetime.now(timezone.utc).isoformat()
+
+
+def load_bundle(version):
+    d = MODELS / version
+    spec = yaml.safe_load((d / "feature_spec.yaml").read_text())
+    return joblib.load(d / "model.joblib"), spec
+
+
+def score_partition(ym, model, spec, version, run_id):
+    src = FEAT / f"ym={ym}" / "part-0.parquet"
+    out = OUT / f"model={version}" / f"ym={ym}" / "part-0.parquet"
+    if out.exists():
+        return {"status": "skipped"}
+
+    dataset = ds.dataset(src, format="parquet")
+    missing = set(spec["features"]) - set(dataset.schema.names)
+    if missing:                                     # contract check
+        raise ValueError(f"missing features: {sorted(missing)}")
+
+    out.parent.mkdir(parents=True, exist_ok=True)
+    tmp = out.with_suffix(".tmp")
+    rows, writer = 0, None
+    try:
+        for rb in dataset.to_batches(columns=["row_id", *spec["features"]],
+                                     batch_size=BATCH):
+            df = pl.from_arrow(rb)
+            pred = model.predict(to_matrix(df, spec["features"], spec["dtype"]))
+            table = df.select("row_id").with_columns(
+                pl.Series("prediction", pred, dtype=pl.Float32),
+                pl.lit(version).alias("model_version"),
+                pl.lit(run_id).alias("run_id"),
+            ).to_arrow()
+            writer = writer or pq.ParquetWriter(tmp, table.schema)
+            writer.write_table(table)
+            rows += table.num_rows
+    finally:
+        if writer:
+            writer.close()
+
+    if rows == 0:
+        raise ValueError("empty partition")
+    tmp.rename(out)                                 # atomic commit
+    return {"status": "scored", "rows": rows}
+
+
+def main(version, yms):
+    run_id = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ") + "-" + uuid.uuid4().hex[:6]
+    model, spec = load_bundle(version)
+    manifest = {"run_id": run_id, "model_version": version,
+                "started_at": now(), "partitions": {}}
+
+    for ym in yms:
+        t0 = time.perf_counter()
+        try:
+            res = score_partition(ym, model, spec, version, run_id)
+        except Exception as e:                      # one bad partition doesn't kill the run
+            res = {"status": "failed", "error": repr(e)}
+        res["seconds"] = round(time.perf_counter() - t0, 2)
+        manifest["partitions"][ym] = res
+        print(ym, res)
+
+    failed = any(p["status"] == "failed" for p in manifest["partitions"].values())
+    manifest.update(finished_at=now(), status="failed" if failed else "ok")
+    RUNS.mkdir(parents=True, exist_ok=True)
+    (RUNS / f"{run_id}.json").write_text(json.dumps(manifest, indent=2))
+    sys.exit(1 if failed else 0)                    # schedulers read exit codes
+
+
+if __name__ == "__main__":
+    main(sys.argv[1], sys.argv[2:])                 # version ym [ym ...]

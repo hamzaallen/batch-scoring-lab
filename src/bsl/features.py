@@ -43,6 +43,9 @@ def build(ym: str) -> Path:
     print(f"ok {ym}: {df.height:,} rows")
     return out
 
+def to_matrix(df: pl.DataFrame, features: list[str], dtype: str = "float32"):
+    """Single conversion path used by BOTH training and scoring."""
+    return df.select(features).to_numpy().astype(dtype)
 
 if __name__ == "__main__":
     for ym in sys.argv[1:]:
