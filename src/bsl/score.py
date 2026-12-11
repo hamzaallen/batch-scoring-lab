@@ -64,6 +64,8 @@ def score_partition(ym, model, spec, version, run_id):
 
 
 def main(version, yms):
+    if version == "champion":
+        version = (MODELS / "CHAMPION").read_text().strip()
     run_id = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ") + "-" + uuid.uuid4().hex[:6]
     model, spec = load_bundle(version)
     manifest = {"run_id": run_id, "model_version": version,
@@ -73,7 +75,7 @@ def main(version, yms):
         t0 = time.perf_counter()
         try:
             res = score_partition(ym, model, spec, version, run_id)
-        except Exception as e:                      # one bad partition doesn't kill the run
+        except Exception as e:
             res = {"status": "failed", "error": repr(e)}
         res["seconds"] = round(time.perf_counter() - t0, 2)
         manifest["partitions"][ym] = res
@@ -83,8 +85,10 @@ def main(version, yms):
     manifest.update(finished_at=now(), status="failed" if failed else "ok")
     RUNS.mkdir(parents=True, exist_ok=True)
     (RUNS / f"{run_id}.json").write_text(json.dumps(manifest, indent=2))
-    sys.exit(1 if failed else 0)                    # schedulers read exit codes
+    sys.exit(1 if failed else 0)
 
 
 if __name__ == "__main__":
-    main(sys.argv[1], sys.argv[2:])                 # version ym [ym ...]
+    main(sys.argv[1], sys.argv[2:])                # schedulers read exit codes
+
+            # version ym [ym ...]
