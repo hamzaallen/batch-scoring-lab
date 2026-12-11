@@ -1,6 +1,7 @@
 import json, sys, time, uuid
 from datetime import datetime, timezone
 from pathlib import Path
+from validate import validate
 
 import joblib, polars as pl, pyarrow.dataset as ds, pyarrow.parquet as pq, yaml
 
@@ -31,6 +32,10 @@ def score_partition(ym, model, spec, version, run_id):
     missing = set(spec["features"]) - set(dataset.schema.names)
     if missing:                                     # contract check
         raise ValueError(f"missing features: {sorted(missing)}")
+    
+    errors, warnings = validate(src)
+    if errors:
+        raise ValueError("validation failed: " + "; ".join(errors))
 
     out.parent.mkdir(parents=True, exist_ok=True)
     tmp = out.with_suffix(".tmp")
@@ -55,7 +60,7 @@ def score_partition(ym, model, spec, version, run_id):
     if rows == 0:
         raise ValueError("empty partition")
     tmp.rename(out)                                 # atomic commit
-    return {"status": "scored", "rows": rows}
+    return {"status": "scored", "rows": rows, "warnings": warnings}
 
 
 def main(version, yms):
