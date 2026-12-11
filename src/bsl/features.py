@@ -1,0 +1,49 @@
+import sys
+from pathlib import Path
+import polars as pl
+
+RAW = Path("data/raw")
+FEAT = Path("data/features")
+
+CAT = ["PULocationID", "DOLocationID", "VendorID", "RatecodeID"]
+NUM = ["passenger_count", "passenger_count_missing", "pickup_hour", "pickup_dow"]
+TARGET = "duration_min"
+
+
+def build(ym: str) -> Path:
+    src = RAW / f"ym={ym}" / "part-0.parquet"
+    out = FEAT / f"ym={ym}" / "part-0.parquet"
+    if out.exists():
+        print(f"skip {ym}")
+        return out
+    out.parent.mkdir(parents=True, exist_ok=True)
+
+    pickup = pl.col("tpep_pickup_datetime")
+    dropoff = pl.col("tpep_dropoff_datetime")
+
+    df = (
+        pl.scan_parquet(src)
+        .with_row_index("row_id")                  # position in raw file: join key back
+        .filter(pickup.dt.strftime("%Y-%m") == ym) # drop rows from the wrong month
+        .with_columns(
+            ((dropoff - pickup).dt.total_seconds() / 60).alias(TARGET),
+            pickup.dt.hour().alias("pickup_hour"),
+            pickup.dt.weekday().alias("pickup_dow"),
+            pl.col("passenger_count").is_null().cast(pl.Int8)
+              .alias("passenger_count_missing"),   # explicit mask, no silent fill
+        )
+        .filter(pl.col(TARGET).is_between(1, 120)) # drop broken trips
+        .select(["row_id", *CAT, *NUM, TARGET])
+        .collect()
+    )
+
+    tmp = out.with_suffix(".tmp")
+    df.write_parquet(tmp)
+    tmp.rename(out)                                # atomic commit
+    print(f"ok {ym}: {df.height:,} rows")
+    return out
+
+
+if __name__ == "__main__":
+    for ym in sys.argv[1:]:
+        build(ym)

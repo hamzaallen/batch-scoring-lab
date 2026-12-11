@@ -1,0 +1,26 @@
+[project]
+name = "batch-scoring-lab"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+authors = [
+    { name = "Hamza El Byad", email = "you@example.com" }
+]
+requires-python = ">=3.11"
+dependencies = [
+    "onnxruntime>=1.32.0",
+    "pandera>=0.36.0",
+    "polars>=2.2.0",
+    "pyarrow>=26.0.1",
+    "pyyaml>=6.0.4",
+    "requests>=2.34.2",
+    "scikit-learn>=1.9.1",
+    "skl2onnx>=1.21.0",
+]
+
+[project.scripts]
+batch-scoring-lab = "batch_scoring_lab:main"
+
+[build-system]
+requires = ["uv_build>=0.13.10,<0.14.0"]
+build-backend = "uv_build"
