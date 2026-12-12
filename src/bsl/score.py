@@ -7,6 +7,7 @@ import joblib, polars as pl, pyarrow.dataset as ds, pyarrow.parquet as pq, yaml
 
 import sklearn
 from features import to_matrix
+import routes
 
 FEAT, OUT = Path("data/features"), Path("data/output")
 RUNS, MODELS = Path("data/runs"), Path("models")
@@ -24,6 +25,8 @@ def load_bundle(version):
     if trained and trained.split(".")[:2] != sklearn.__version__.split(".")[:2]:
         raise RuntimeError(f"{version} was trained with scikit-learn {trained}, "
                            f"running {sklearn.__version__}: retrain it or pin the version")
+    if (d / "routes.parquet").exists():               # derived features ship with the bundle
+        spec["route_table"] = pl.read_parquet(d / "routes.parquet")
     return joblib.load(d / "model.joblib"), spec
 
 
@@ -49,7 +52,10 @@ def score_partition(ym, model, spec, version, run_id):
         for rb in dataset.to_batches(columns=["row_id", *spec["features"]],
                                      batch_size=BATCH):
             df = pl.from_arrow(rb)
-            pred = model.predict(to_matrix(df, spec["features"], spec["dtype"]))
+            if spec.get("route_table") is not None:
+                df = routes.add(df, spec["route_table"])
+            cols = spec["features"] + spec.get("derived", [])
+            pred = model.predict(to_matrix(df, cols, spec["dtype"]))
             table = df.select("row_id").with_columns(
                 pl.Series("prediction", pred, dtype=pl.Float32),
                 pl.lit(version).alias("model_version"),
