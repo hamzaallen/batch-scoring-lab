@@ -1,0 +1,21 @@
+{
+  "run_id": "20261212T125209Z-bf946d",
+  "model_version": "v202501w12",
+  "started_at": "2026-12-12T12:52:09.661226+00:00",
+  "partitions": {
+    "2025-01": {
+      "status": "scored",
+      "rows": 3433079,
+      "warnings": [],
+      "seconds": 19.42
+    },
+    "2025-05": {
+      "status": "scored",
+      "rows": 4474159,
+      "warnings": [],
+      "seconds": 26.54
+    }
+  },
+  "finished_at": "2026-12-12T12:52:55.617146+00:00",
+  "status": "ok"
+}
