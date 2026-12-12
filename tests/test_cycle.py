@@ -18,3 +18,6 @@ def test_last_done_ignores_failed_cycles(tmp_path, monkeypatch):
     (tmp_path / "2024-07.json").write_text(json.dumps({"status": "failed"}))
     monkeypatch.setattr(C, "CYCLES", tmp_path)
     assert C.last_done() == "2024-06"
+
+def test_window_spans_year_boundary():
+    assert C.window("2025-02") == ["2024-11", "2024-12", "2025-01"]
