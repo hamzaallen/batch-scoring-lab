@@ -1,0 +1,74 @@
+{
+  "model_version": "v3",
+  "reference": "2024-03",
+  "current": "2024-10",
+  "mae": {
+    "2024-03": 5.266,
+    "2024-10": 5.968
+  },
+  "columns": [
+    {
+      "column": "PULocationID",
+      "psi": 0.0077,
+      "flag": "ok",
+      "null_ref": 0.0,
+      "null_cur": 0.0
+    },
+    {
+      "column": "DOLocationID",
+      "psi": 0.0051,
+      "flag": "ok",
+      "null_ref": 0.0,
+      "null_cur": 0.0
+    },
+    {
+      "column": "VendorID",
+      "psi": 0.0007,
+      "flag": "ok",
+      "null_ref": 0.0,
+      "null_cur": 0.0
+    },
+    {
+      "column": "RatecodeID",
+      "psi": 0.0015,
+      "flag": "ok",
+      "null_ref": 0.12,
+      "null_cur": 0.104
+    },
+    {
+      "column": "passenger_count",
+      "psi": 0.0037,
+      "flag": "ok",
+      "null_ref": 0.12,
+      "null_cur": 0.104
+    },
+    {
+      "column": "passenger_count_missing",
+      "psi": 0.0026,
+      "flag": "ok",
+      "null_ref": 0.0,
+      "null_cur": 0.0
+    },
+    {
+      "column": "pickup_hour",
+      "psi": 0.0021,
+      "flag": "ok",
+      "null_ref": 0.0,
+      "null_cur": 0.0
+    },
+    {
+      "column": "pickup_dow",
+      "psi": 0.0392,
+      "flag": "ok",
+      "null_ref": 0.0,
+      "null_cur": 0.0
+    },
+    {
+      "column": "prediction",
+      "psi": 0.0017,
+      "flag": "ok",
+      "null_ref": 0.0,
+      "null_cur": 0.0
+    }
+  ]
+}

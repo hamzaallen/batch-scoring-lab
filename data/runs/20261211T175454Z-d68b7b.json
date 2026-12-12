@@ -1,0 +1,14 @@
+{
+  "run_id": "20261211T175454Z-d68b7b",
+  "model_version": "v1",
+  "started_at": "2026-12-11T17:55:00.143717+00:00",
+  "partitions": {
+    "2024-03": {
+      "status": "failed",
+      "error": "NameError(\"name 'warnings' is not defined\")",
+      "seconds": 0.28
+    }
+  },
+  "finished_at": "2026-12-11T17:55:00.423896+00:00",
+  "status": "failed"
+}

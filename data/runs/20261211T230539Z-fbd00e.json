@@ -1,0 +1,22 @@
+{
+  "run_id": "20261211T230539Z-fbd00e",
+  "model_version": "v3",
+  "started_at": "2026-12-11T23:05:39.443780+00:00",
+  "partitions": {
+    "2024-03": {
+      "status": "skipped",
+      "seconds": 0.0
+    },
+    "2024-09": {
+      "status": "scored",
+      "rows": 3583632,
+      "warnings": [
+        "RatecodeID: null fraction 0.134 > 0.1",
+        "passenger_count: null fraction 0.134 > 0.1"
+      ],
+      "seconds": 9.22
+    }
+  },
+  "finished_at": "2026-12-11T23:05:48.663444+00:00",
+  "status": "ok"
+}

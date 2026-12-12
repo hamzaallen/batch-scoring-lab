@@ -1,0 +1,23 @@
+{
+  "month": "2024-08",
+  "started_at": "2026-12-11T23:01:29.059941+00:00",
+  "steps": {
+    "ingest_features": "ok",
+    "score": {
+      "2024-03": {
+        "status": "skipped",
+        "seconds": 0.0
+      },
+      "2024-08": {
+        "status": "scored",
+        "rows": 2933995,
+        "warnings": [],
+        "seconds": 6.44
+      }
+    },
+    "drift": "ok"
+  },
+  "champion_after": "v3",
+  "status": "ok",
+  "finished_at": "2026-12-11T23:01:51.911477+00:00"
+}

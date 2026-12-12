@@ -1,0 +1,26 @@
+{
+  "month": "2024-10",
+  "started_at": "2026-12-11T23:10:10.670656+00:00",
+  "steps": {
+    "ingest_features": "ok",
+    "score": {
+      "2024-03": {
+        "status": "skipped",
+        "seconds": 0.0
+      },
+      "2024-10": {
+        "status": "scored",
+        "rows": 3784433,
+        "warnings": [
+          "RatecodeID: null fraction 0.104 > 0.1",
+          "passenger_count: null fraction 0.104 > 0.1"
+        ],
+        "seconds": 15.62
+      }
+    },
+    "drift": "ok"
+  },
+  "champion_after": "v3",
+  "status": "ok",
+  "finished_at": "2026-12-11T23:11:08.931056+00:00"
+}

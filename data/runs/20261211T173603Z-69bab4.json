@@ -1,0 +1,17 @@
+{
+  "run_id": "20261211T173603Z-69bab4",
+  "model_version": "v1",
+  "started_at": "2026-12-11T17:36:04.816769+00:00",
+  "partitions": {
+    "2024-02": {
+      "status": "skipped",
+      "seconds": 0.0
+    },
+    "2024-03": {
+      "status": "skipped",
+      "seconds": 0.0
+    }
+  },
+  "finished_at": "2026-12-11T17:36:04.817058+00:00",
+  "status": "ok"
+}
