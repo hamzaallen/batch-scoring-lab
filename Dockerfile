@@ -1,4 +1,5 @@
 FROM python:3.11-slim
+LABEL org.opencontainers.image.source=https://github.com/hamzaallen/batch-scoring-lab
 
 COPY --from=ghcr.io/astral-sh/uv:0.13.10 /uv /bin/uv
 
