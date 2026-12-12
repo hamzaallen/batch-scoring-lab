@@ -1,4 +1,4 @@
-FROM python:3.11-slim
+FROM python:3.11-slim AS base
 LABEL org.opencontainers.image.source=https://github.com/hamzaallen/batch-scoring-lab
 
 COPY --from=ghcr.io/astral-sh/uv:0.13.10 /uv /bin/uv
@@ -22,4 +22,12 @@ RUN useradd --uid 1000 --create-home app \
  && mkdir -p data models && chown app data models
 USER app
 
+# Online service:  docker build --target serve .
+FROM base AS serve
+ENV BSL_WORKERS=4
+EXPOSE 8000
+ENTRYPOINT ["sh", "-c", "exec uv run --no-sync uvicorn --app-dir src/bsl serve:app --host 0.0.0.0 --port 8000 --workers \"$BSL_WORKERS\""]
+
+# Monthly batch cycle: the default (last) target, used by the production workflow
+FROM base AS batch
 ENTRYPOINT ["uv", "run", "--no-sync", "python", "-u", "src/bsl/cycle.py"]
