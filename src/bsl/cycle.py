@@ -12,7 +12,7 @@ from drift import report as drift
 
 MODELS, CYCLES = Path("models"), Path("data/cycles")
 
-WINDOW = 3
+WINDOW = 12
 
 
 def window(ym, k=WINDOW):
