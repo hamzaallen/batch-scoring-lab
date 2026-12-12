@@ -7,6 +7,11 @@ from features import TARGET
 FEAT, OUT = Path("data/features"), Path("data/output")
 REPORTS, MODELS = Path("data/reports"), Path("models")
 SAMPLE, SEED, EPS = 500_000, 42, 1e-6
+CALENDAR = {"pickup_month"}   # one value per month: PSI between months is meaningless
+
+
+def drift_columns(features):
+    return [c for c in features if c not in CALENDAR]
 
 
 def psi(r, c):
@@ -51,7 +56,7 @@ def report(version, ref_ym, cur_ym):
     ref, cur = load(ref_ym, version), load(cur_ym, version)
 
     rows = []
-    for col in spec["features"]:                    # all our features are discrete
+    for col in drift_columns(spec["features"]):                    # all our features are discrete
         v = psi_categorical(ref[col].drop_nulls().to_numpy(),
                             cur[col].drop_nulls().to_numpy())
         rows.append({"column": col, "psi": round(v, 4), "flag": flag(v),
