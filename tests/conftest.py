@@ -18,6 +18,7 @@ def make_features():
             "passenger_count_missing": np.zeros(n, dtype=np.int8),
             "pickup_hour": rng.integers(0, 24, n).astype(np.int8),
             "pickup_dow": rng.integers(1, 8, n).astype(np.int8),
+            "pickup_month": np.full(n, 1, dtype=np.int8),
             "duration_min": rng.uniform(1, 60, n),
         })
     return _make
