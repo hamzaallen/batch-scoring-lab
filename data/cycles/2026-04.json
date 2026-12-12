@@ -1,0 +1,35 @@
+{
+  "month": "2026-04",
+  "started_at": "2026-12-12T14:21:52.593325+00:00",
+  "steps": {
+    "ingest_features": "ok",
+    "score": {
+      "2025-01": {
+        "status": "skipped",
+        "seconds": 0.0
+      },
+      "2026-04": {
+        "status": "scored",
+        "rows": 3738410,
+        "warnings": [],
+        "seconds": 22.07
+      }
+    },
+    "drift": "ok",
+    "compare": {
+      "champion": "v202501w12",
+      "challenger": "v202603w12",
+      "champion_mae": 6.2074,
+      "challenger_mae": 6.2984,
+      "champion_bias": -0.7243,
+      "challenger_bias": -0.5684,
+      "gain": -0.0147,
+      "threshold": 0.02,
+      "promoted": false,
+      "baseline_mae": 9.4228
+    }
+  },
+  "champion_after": "v202501w12",
+  "status": "ok",
+  "finished_at": "2026-12-12T14:22:48.723863+00:00"
+}

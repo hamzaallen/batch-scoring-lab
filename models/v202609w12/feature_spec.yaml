@@ -1,0 +1,16 @@
+features:
+- PULocationID
+- DOLocationID
+- VendorID
+- RatecodeID
+- passenger_count
+- passenger_count_missing
+- pickup_hour
+- pickup_dow
+- pickup_month
+dtype: float32
+target: duration_min
+filters:
+  duration_min:
+  - 1
+  - 120
