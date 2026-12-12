@@ -38,7 +38,7 @@ flowchart TD
 | State = last successful cycle | A failed month is retried automatically |
 | Code on `main`, state on a `state` branch | Ephemeral runners stay stateless; only `main` writes production state |
 
-## Results (2024, MAE in minutes)
+## Results (MAE in minutes)
 
 | Month | Champion MAE | Bias | Decision |
 |---|---|---|---|
@@ -52,8 +52,20 @@ flowchart TD
 | Sep | 6.27 | -1.78 | Kept v3 |
 | Oct | 5.96 | -1.38 | Kept v3 |
 | Dec | | | Challenger +2.5%: **promoted v202411** |
+| Jan 2025 | 5.60 | +2.47 | 3-month challenger -2.7%: kept v202411 |
+| Feb 2025 | 5.54 → 5.11 | +1.99 → +0.38 | 12-month + month feature +7.8%: **promoted v202501w12** |
 
 The median-duration baseline scores about 8-9 minutes. The January-May rise in error looked like a trend but was seasonal: summer trips got shorter again, and single-month challengers overfit their own month. The promotion gate prevented those unnecessary switches.
+
+## Model evolution
+
+| Challenger design | Evidence | Outcome |
+|---|---|---|
+| Single month | Lagged the Jan-May trend; overfit its own month in summer | Replaced |
+| 3-month window | Backtest Sep-Nov 2024: beat single-month challengers 3/3 (+1.6% avg) | Missed the Jan 2025 seasonal break (bias +2.8) |
+| 12-month window + `pickup_month` | Backtest Jan 2025: +11.5%, bias +2.57 → +0.46. Production Feb 2025: +7.8% | **Current design** |
+
+Each change was backtested offline first, shipped through a release, and confirmed in production by the promotion gate.
 
 ## Repository layout
 
@@ -70,7 +82,7 @@ src/bsl/
 scripts/run_cycle.sh                  cron wrapper (lock, logging)
 .github/workflows/monthly-cycle.yml   scheduled production run
 .github/workflows/ci.yml              tests on every PR
-tests/                                17 unit tests
+tests/                                19 unit tests
 ```
 
 ## Run locally
@@ -101,9 +113,9 @@ Gitflow: `feature/*` into `develop`, `release/*` into `main` with a tag, back-me
 
 ## Roadmap
 
-- Train challengers on a rolling 3-month window
 - Zone-centroid distance and historical zone-pair features
 - Object storage (S3/R2) instead of the state branch and artifacts
 - Required status checks on `develop` and `main`
+- Update GitHub Actions to their Node 24 versions
 
 Data: [NYC TLC Trip Record Data](https://www.nyc.gov/site/tlc/about/tlc-trip-record-data.page).
