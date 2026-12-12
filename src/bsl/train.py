@@ -36,7 +36,10 @@ def train(train_ym, valid_ym, version):
     if out.exists():
         sys.exit(f"{out} exists: versions are immutable, choose a new one")
 
-    X_tr, y_tr = load(train_ym, SAMPLE)
+    months = train_ym.split(",")                     # one month or a window
+    parts = [load(m, SAMPLE // len(months)) for m in months]
+    X_tr = np.vstack([p[0] for p in parts])
+    y_tr = np.concatenate([p[1] for p in parts])
     X_va, y_va = load(valid_ym, SAMPLE)
 
     model = HistGradientBoostingRegressor(max_iter=200, random_state=SEED)

@@ -12,6 +12,13 @@ from drift import report as drift
 
 MODELS, CYCLES = Path("models"), Path("data/cycles")
 
+WINDOW = 3
+
+
+def window(ym, k=WINDOW):
+    """The k months before ym, oldest first."""
+    return [shift(ym, -i) for i in range(k, 0, -1)]
+
 
 def now():
     return datetime.now(timezone.utc).isoformat()
@@ -51,8 +58,8 @@ def cycle():
     log = {"month": ym, "started_at": now(), "steps": {}}
     try:
         champ, ref = champion()
-        prev = shift(ym, -1)
-        for m in sorted({ref, prev, ym}):        # everything this cycle reads
+        train_months = window(ym)
+        for m in sorted({ref, ym, *train_months}):   # everything this cycle reads:        # everything this cycle reads
             download(m)
             build(m)
         log["steps"]["ingest_features"] = "ok"
@@ -66,10 +73,10 @@ def cycle():
         log["steps"]["drift"] = "ok"
 
         prev = shift(ym, -1)
-        chall = "v" + prev.replace("-", "")       # e.g. v202405
+        chall = "v" + train_months[-1].replace("-", "") + f"w{WINDOW}"   # e.g. v202412w3
         if chall != champ:
             if not (MODELS / chall).exists():
-                train(prev, ym, chall)
+                train(",".join(train_months), ym, chall)
             score(chall, [ym])
             compare(champ, chall, ym)
         log["champion_after"] = (MODELS / "CHAMPION").read_text().strip()
