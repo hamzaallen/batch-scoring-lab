@@ -31,12 +31,12 @@ def test_out_of_range_zone_is_error(make_features, tmp_path):
 
 
 def test_moderate_nulls_warn(make_features, tmp_path):
-    errors, warnings = run(with_nulls(make_features(), "passenger_count", 0.15), tmp_path)
+    errors, warnings = run(with_nulls(make_features(), "passenger_count", 0.35), tmp_path)
     assert errors == [] and any("passenger_count" in w for w in warnings)
 
 
 def test_heavy_nulls_error(make_features, tmp_path):
-    errors, _ = run(with_nulls(make_features(), "passenger_count", 0.30), tmp_path)
+    errors, _ = run(with_nulls(make_features(), "passenger_count", 0.45), tmp_path)
     assert any("passenger_count: null fraction" in e for e in errors)
 
 
