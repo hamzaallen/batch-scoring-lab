@@ -14,6 +14,7 @@ RULES = {
     "passenger_count": {"min": 0, "max": 9,  "max_null_frac": 0.25, "warn_null_frac": 0.10},
     "pickup_hour":     {"min": 0, "max": 23,  "max_null_frac": 0.0},
     "pickup_dow":      {"min": 1, "max": 7,   "max_null_frac": 0.0},
+    "pickup_month":    {"min": 1, "max": 12, "max_null_frac": 0.0},
 }
 
 

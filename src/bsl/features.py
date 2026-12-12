@@ -6,7 +6,7 @@ RAW = Path("data/raw")
 FEAT = Path("data/features")
 
 CAT = ["PULocationID", "DOLocationID", "VendorID", "RatecodeID"]
-NUM = ["passenger_count", "passenger_count_missing", "pickup_hour", "pickup_dow"]
+NUM = ["passenger_count", "passenger_count_missing", "pickup_hour", "pickup_dow", "pickup_month"]
 TARGET = "duration_min"
 
 
@@ -29,6 +29,7 @@ def build(ym: str) -> Path:
             ((dropoff - pickup).dt.total_seconds() / 60).alias(TARGET),
             pickup.dt.hour().alias("pickup_hour"),
             pickup.dt.weekday().alias("pickup_dow"),
+            pickup.dt.month().alias("pickup_month"),
             pl.col("passenger_count").is_null().cast(pl.Int8)
               .alias("passenger_count_missing"),   # explicit mask, no silent fill
         )
