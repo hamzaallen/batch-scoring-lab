@@ -82,7 +82,9 @@ src/bsl/
 scripts/run_cycle.sh                  cron wrapper (lock, logging)
 .github/workflows/monthly-cycle.yml   scheduled production run
 .github/workflows/ci.yml              tests on every PR
-tests/                                19 unit tests
+.github/workflows/release-image.yml   publish Docker image on release tags
+Dockerfile                            container image (uv, non-root)
+tests/                                21 unit tests
 ```
 
 ## Run locally
@@ -107,6 +109,24 @@ git fetch origin state
 git show origin/state:models/CHAMPION      # current champion
 ```
 
+## Docker
+
+The image holds the code only; state is mounted from outside. Each release tag publishes it to GitHub Container Registry.
+
+```bash
+docker pull ghcr.io/hamzaallen/batch-scoring-lab:latest
+docker run --rm -v "$PWD/data:/app/data" -v "$PWD/models:/app/models" \
+  ghcr.io/hamzaallen/batch-scoring-lab:latest
+```
+
+## Incidents
+
+| Incident | Caught by | Resolution |
+|---|---|---|
+| A champion trained on a 12-month window stored the whole window as its reference month; the next cycle would have failed | Running a copy of production state in the Docker image | Hotfix `v0.5.2` + regression test |
+| Null rate in `passenger_count` / `RatecodeID` rose across all vendors to 27% (May 2025), above the 25% limit | The data contract refused the month | Per-vendor investigation showed a systemic change; limits raised deliberately to warn 30%, error 40% (`v0.6.1`) |
+| `pickup_month` showed permanent MAJOR drift | Review of the drift report | Calendar columns excluded from PSI (`v0.6.2`) |
+
 ## Branching
 
 Gitflow: `feature/*` into `develop`, `release/*` into `main` with a tag, back-merged into `develop`. CI runs on every pull request.
@@ -116,6 +136,7 @@ Gitflow: `feature/*` into `develop`, `release/*` into `main` with a tag, back-me
 - Zone-centroid distance and historical zone-pair features
 - Object storage (S3/R2) instead of the state branch and artifacts
 - Required status checks on `develop` and `main`
-- Update GitHub Actions to their Node 24 versions
+- Drift reference: previous month or same month last year, instead of the champion's training month
+- Run the production cycle inside the published image
 
 Data: [NYC TLC Trip Record Data](https://www.nyc.gov/site/tlc/about/tlc-trip-record-data.page).
