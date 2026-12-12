@@ -4,6 +4,10 @@ on:
   schedule:
     - cron: "17 6 * * *"          # daily 06:17 UTC; runs from main only
   workflow_dispatch:              # manual "Run workflow" button
+    inputs:
+      months:
+        description: "Months to process in this run (backfill)"
+        default: "1"
   #push:
    # branches: [feature/github-actions]   # test runs; remove before release
 
@@ -45,7 +49,7 @@ jobs:
           docker run --rm --user "$(id -u):$(id -g)" \
             -e HOME=/tmp -e UV_CACHE_DIR=/tmp/uv-cache \
             -v "$PWD/data:/app/data" -v "$PWD/models:/app/models" \
-            ghcr.io/${{ github.repository }}:latest
+            ghcr.io/${{ github.repository }}:latest ${{ inputs.months || '1' }}
 
       - name: Save state
         if: always() && github.ref == 'refs/heads/main'
