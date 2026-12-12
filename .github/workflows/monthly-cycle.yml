@@ -4,8 +4,8 @@ on:
   schedule:
     - cron: "17 6 * * *"          # daily 06:17 UTC; runs from main only
   workflow_dispatch:              # manual "Run workflow" button
-  push:
-    branches: [feature/github-actions]   # test runs; remove before release
+  #push:
+   # branches: [feature/github-actions]   # test runs; remove before release
 
 concurrency:                      # like flock: never two cycles at once
   group: monthly-cycle
