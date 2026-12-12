@@ -9,7 +9,7 @@ OUT = REPORTS / "production_history.csv"
 SCHEMA = {
     "month": pl.Utf8, "status": pl.Utf8, "champion": pl.Utf8, "mae": pl.Float64,
     "null_rate": pl.Float64, "prediction_psi": pl.Float64,
-    "challenger": pl.Utf8, "challenger_mae": pl.Float64, "gain": pl.Float64,
+    "challenger": pl.Utf8, "challenger_mae": pl.Float64, "gain": pl.Float64, "baseline_mae": pl.Float64,
     "champion_after": pl.Utf8, "promoted": pl.Boolean,
 }
 
@@ -42,6 +42,7 @@ def rows():
             "challenger": cmp.get("challenger"),
             "challenger_mae": cmp.get("challenger_mae"),
             "gain": cmp.get("gain"),
+            "baseline_mae": cmp.get("baseline_mae"),
             "champion_after": after,
             "promoted": cmp["promoted"] if cmp else bool(after and champion and after != champion),
         }
