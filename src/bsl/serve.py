@@ -11,6 +11,7 @@ from zoneinfo import ZoneInfo
 
 import polars as pl
 from fastapi import FastAPI
+from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field
 
 import routes
@@ -76,6 +77,11 @@ async def lifespan(app):
 
 
 app = FastAPI(title="batch-scoring-lab online scoring", lifespan=lifespan)
+
+
+@app.get("/", include_in_schema=False)
+def root():
+    return RedirectResponse("/docs")         # the bare address opens the interactive API page
 
 
 @app.get("/health")

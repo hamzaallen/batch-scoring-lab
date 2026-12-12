@@ -3,7 +3,12 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+import numpy as np
+import polars as pl
+
 import features as F
+import score
+import validate as V
 import serve
 import train as T
 from test_cycle_e2e import fake_download
@@ -15,6 +20,7 @@ TRIP = {"pickup_datetime": "2025-01-15T08:30:00", "pickup_zone": 2, "dropoff_zon
 @pytest.fixture
 def client(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(V, "MIN_ROWS", 100)          # tiny synthetic months
     window = [f"2024-{m:02d}" for m in range(1, 13)]
     for ym in window:
         fake_download(ym)
@@ -41,3 +47,24 @@ def test_invalid_request_is_rejected(client):
 def test_missing_optional_fields_are_allowed(client):
     r = client.post("/predict", json={**TRIP, "ratecode_id": None, "passenger_count": None})
     assert r.status_code == 200
+
+
+def test_online_equals_batch_for_the_same_trips(client):
+    """Train/serve skew test: score a month in batch, send the same raw trips online, demand identical output."""
+    ym = "2024-12"
+    score.run("v0", [ym])
+    batch = pl.read_parquet(f"data/output/model=v0/ym={ym}/part-0.parquet", columns=["row_id", "prediction"])
+    raw = pl.read_parquet(f"data/raw/ym={ym}/part-0.parquet").with_row_index("row_id")
+    rows = batch.join(raw, on="row_id", maintain_order="left")
+    trips = [serve.Trip(pickup_datetime=r["tpep_pickup_datetime"], pickup_zone=r["PULocationID"],
+                        dropoff_zone=r["DOLocationID"], vendor_id=r["VendorID"],
+                        ratecode_id=r["RatecodeID"], passenger_count=r["passenger_count"])
+             for r in rows.iter_rows(named=True)]
+    online = serve.predict_frame(serve.to_frame(trips)).astype(np.float32)
+    assert len(trips) > 1000                                   # many rows: also checks the join keeps order
+    np.testing.assert_array_equal(online, rows["prediction"].to_numpy())
+
+
+def test_root_opens_the_docs(client):
+    r = client.get("/", follow_redirects=False)
+    assert r.status_code in (302, 307) and r.headers["location"] == "/docs"
