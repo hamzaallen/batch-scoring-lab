@@ -18,7 +18,7 @@ COPY src ./src
 
 # 3) run as a normal user with the same uid as you, so mounted folders stay writable
 RUN useradd --uid 1000 --create-home app \
- && mkdir -p data models && chown -R app /app
+ && mkdir -p data models && chown app data models
 USER app
 
 ENTRYPOINT ["uv", "run", "--no-sync", "python", "-u", "src/bsl/cycle.py"]
