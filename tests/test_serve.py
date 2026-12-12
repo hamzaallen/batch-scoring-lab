@@ -36,7 +36,8 @@ def test_predict_returns_duration_and_version(client):
     assert r.status_code == 200
     body = r.json()
     assert body["model_version"] == "v0" and body["duration_min"] > 0
-    assert client.get("/health").json() == {"status": "ok", "model_version": "v0"}
+    health = client.get("/health").json()
+    assert health["status"] == "ok" and health["model_version"] == "v0" and health["reload_error"] is None
 
 
 def test_invalid_request_is_rejected(client):
@@ -87,11 +88,34 @@ def test_server_timing_header(client):
 def test_one_openmp_thread_per_prediction(client, monkeypatch):
     """Checked inside the request: OpenMP limits are per thread."""
     from threadpoolctl import threadpool_info
-    seen, real = [], serve.STATE["model"].predict
+    seen, real = [], serve.STATE["current"].model.predict
 
     def spy(X):
         seen.extend(i["num_threads"] for i in threadpool_info() if i["user_api"] == "openmp")
         return real(X)
-    monkeypatch.setattr(serve.STATE["model"], "predict", spy)
+    monkeypatch.setattr(serve.STATE["current"].model, "predict", spy)
     assert client.post("/predict", json=TRIP).status_code == 200
     assert seen and all(n == 1 for n in seen)
+
+
+def write_pointer(version):
+    Path("models/CHAMPION.tmp").write_text(version + "\n")
+    Path("models/CHAMPION.tmp").rename("models/CHAMPION")      # atomic, as compare.py does
+
+
+def test_hot_reload_switches_to_a_new_champion(client):
+    window = [f"2024-{m:02d}" for m in range(1, 12)]
+    T.train(",".join(window[:-1]), window[-1], "v1")
+    assert serve.maybe_reload() is False                    # pointer unchanged: nothing to do
+    write_pointer("v1")
+    assert serve.maybe_reload() is True
+    assert client.get("/health").json()["model_version"] == "v1"
+    assert client.post("/predict", json=TRIP).json()["model_version"] == "v1"
+
+
+def test_failed_reload_keeps_serving_the_old_model(client):
+    write_pointer("v-does-not-exist")
+    assert serve.maybe_reload() is False
+    health = client.get("/health").json()
+    assert health["model_version"] == "v0" and "v-does-not-exist" in health["reload_error"]
+    assert client.post("/predict", json=TRIP).status_code == 200
