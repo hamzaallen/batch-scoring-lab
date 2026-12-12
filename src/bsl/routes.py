@@ -25,4 +25,4 @@ def build_table(months):
 
 def add(df, table):
     """Attach route_median; unknown routes get null, which the model reads as NaN."""
-    return df.join(table, on=ROUTE, how="left")
+    return df.join(table, on=ROUTE, how="left", maintain_order="left")   # row order matters online
