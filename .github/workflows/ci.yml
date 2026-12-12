@@ -7,6 +7,22 @@ on:
     branches: [develop]
 
 jobs:
+  version:
+    if: github.event_name == 'pull_request' && github.base_ref == 'main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0                # all tags
+      - name: Version bumped for this release
+        run: |
+          v="v$(grep -m1 '^version' pyproject.toml | cut -d'"' -f2)"
+          if git rev-parse -q --verify "refs/tags/$v" >/dev/null; then
+            echo "pyproject.toml says $v, which is already released: bump it"; exit 1
+          fi
+          echo "releasing $v"
+
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 10
