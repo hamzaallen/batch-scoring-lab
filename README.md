@@ -146,6 +146,18 @@ git show origin/state:models/CHAMPION      # current champion
 git show origin/state:data/reports/production_history.csv
 ```
 
+## Online serving
+
+The champion is also served behind FastAPI (`src/bsl/serve.py`): `POST /predict` for one trip, `POST /predict/batch` for up to 1,000, `GET /health`, interactive docs at `/docs`. It uses the same feature function, route table and `to_matrix` as the batch pipeline, and a CI test demands identical predictions online and in batch. A newly promoted champion is hot-reloaded without a restart; if it fails to load, the old one keeps serving.
+
+```bash
+docker compose up -d --build     # sync (models from the state branch) + serve (4 workers)
+curl localhost:8000/health
+uv run python scripts/loadtest.py  # p50/p95/p99 and throughput against a 50 ms p95 budget
+```
+
+Measured with the production model on 12 cores: p95 10 ms for a single caller; about 145 trips/s per worker (one OpenMP thread per prediction: 3.4x over the default under concurrency); about 14,700 trips/s through `/predict/batch`.
+
 ## Docker
 
 The image holds the code only; state is mounted from outside. Each release tag publishes it to GitHub Container Registry.

@@ -37,4 +37,5 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
-      - run: docker build -t bsl:ci .
+      - run: docker build -t bsl:ci .                         # batch (default target)
+      - run: docker build --target serve -t bsl:serve-ci .    # online service

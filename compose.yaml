@@ -1,0 +1,39 @@
+# Online serving, locally:  docker compose up -d --build
+# sync copies new model bundles from the production state branch; serve hot-reloads them.
+services:
+  sync:
+    image: ghcr.io/hamzaallen/batch-scoring-lab:serve
+    build: {context: ., target: serve}
+    entrypoint: ["uv", "run", "--no-sync", "python", "-u", "src/bsl/sync_models.py"]
+    environment:
+      BSL_SYNC_SECONDS: "300"
+    volumes:
+      - models:/app/models
+    healthcheck:                      # healthy once a champion exists
+      test: ["CMD", "test", "-f", "/app/models/CHAMPION"]
+      interval: 5s
+      retries: 60
+    restart: unless-stopped
+
+  serve:
+    image: ghcr.io/hamzaallen/batch-scoring-lab:serve
+    build: {context: ., target: serve}
+    ports:
+      - "8000:8000"
+    environment:
+      BSL_WORKERS: "4"
+      BSL_RELOAD_SECONDS: "60"
+    volumes:
+      - models:/app/models:ro         # the service never writes models
+    depends_on:
+      sync: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    restart: unless-stopped
+
+volumes:
+  models:
