@@ -1,0 +1,13 @@
+{
+  "version": "v202412w3",
+  "created_at": "2026-12-12T08:19:24.787541+00:00",
+  "train_partition": "2024-10,2024-11,2024-12",
+  "valid_partition": "2025-01",
+  "train_rows": 499998,
+  "metrics": {
+    "valid_mae": 5.753,
+    "baseline_mae": 7.621
+  },
+  "git_commit": "c4cef3b",
+  "sklearn_version": "1.9.1"
+}
