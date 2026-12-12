@@ -38,7 +38,7 @@ def git_commit():
 def train(train_ym, valid_ym, version):
     out = MODELS / version
     if out.exists():
-        sys.exit(f"{out} exists: versions are immutable, choose a new one")
+        raise FileExistsError(f"{out} exists: versions are immutable, choose a new one")
 
     months = train_ym.split(",")                     # one month or a window
     table = routes.build_table(months)               # training window only: no leakage

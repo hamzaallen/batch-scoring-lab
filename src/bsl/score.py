@@ -40,7 +40,7 @@ def score_partition(ym, model, spec, version, run_id):
     missing = set(spec["features"]) - set(dataset.schema.names)
     if missing:                                     # contract check
         raise ValueError(f"missing features: {sorted(missing)}")
-    
+
     errors, warnings = validate(src)
     if errors:
         raise ValueError("validation failed: " + "; ".join(errors))
@@ -105,6 +105,4 @@ def main(version, yms):
 
 
 if __name__ == "__main__":
-    main(sys.argv[1], sys.argv[2:])            # schedulers read exit codes
-
-            # version ym [ym ...]
+    main(sys.argv[1], sys.argv[2:])            # version ym [ym ...]; schedulers read exit codes

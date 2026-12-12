@@ -4,6 +4,7 @@ from pathlib import Path
 
 import numpy as np
 import polars as pl
+import yaml
 
 import cycle as C
 import features as F
@@ -27,8 +28,8 @@ def fake_download(ym):
         "tpep_dropoff_datetime": drop,
         "passenger_count": rng.integers(1, 5, n),
         "RatecodeID": rng.choice([1, 2], n),
-        "PULocationID": rng.integers(1, 266, n).astype(np.int32),
-        "DOLocationID": rng.integers(1, 266, n).astype(np.int32),
+        "PULocationID": rng.integers(1, 5, n).astype(np.int32),     # few zones: every route has 30+ trips,
+        "DOLocationID": rng.integers(1, 5, n).astype(np.int32),     # so the route-median path is exercised
     }).write_parquet(out)
     return out
 
@@ -53,3 +54,7 @@ def test_full_cycle_end_to_end(tmp_path, monkeypatch):
     assert Path("models/v202412w12/meta.json").exists()
     assert list(Path("data/reports").glob("drift_v0_*_vs_2025-01.json"))
     assert Path("models/CHAMPION").read_text().strip() in {"v0", "v202412w12"}
+    spec = yaml.safe_load(Path("models/v202412w12/feature_spec.yaml").read_text())
+    assert spec["derived"] == ["route_median"]                     # route feature trained...
+    assert Path("models/v202412w12/routes.parquet").exists()       # ...shipped in the bundle...
+    assert Path("data/output/model=v202412w12/ym=2025-01/part-0.parquet").exists()   # ...and scored
