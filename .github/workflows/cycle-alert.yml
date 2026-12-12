@@ -1,0 +1,30 @@
+name: cycle-alert
+on:
+  workflow_run:
+    workflows: [monthly-cycle]
+    types: [completed]
+    branches: [main]            # only production runs raise alerts
+permissions:
+  issues: write
+jobs:
+  alert:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Open, update or close the cycle-failure issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+          RUN_URL: ${{ github.event.workflow_run.html_url }}
+        run: |
+          open=$(gh issue list --label cycle-failure --state open --json number -q '.[0].number')
+          if [ "$CONCLUSION" = "failure" ]; then
+            if [ -n "$open" ]; then
+              gh issue comment "$open" --body "Failed again: $RUN_URL"
+            else
+              gh issue create --title "Monthly cycle failed" --label cycle-failure \
+                --body "The production cycle failed. Run log: $RUN_URL"
+            fi
+          elif [ "$CONCLUSION" = "success" ] && [ -n "$open" ]; then
+            gh issue close "$open" --comment "Recovered: $RUN_URL"
+          fi
