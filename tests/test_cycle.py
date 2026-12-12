@@ -1,0 +1,20 @@
+import json
+import pytest
+import cycle as C
+
+
+@pytest.mark.parametrize("ym,k,expected", [
+    ("2024-01", 1, "2024-02"),
+    ("2024-12", 1, "2025-01"),
+    ("2024-01", -1, "2023-12"),
+    ("2024-03", 0, "2024-03"),
+])
+def test_shift(ym, k, expected):
+    assert C.shift(ym, k) == expected
+
+
+def test_last_done_ignores_failed_cycles(tmp_path, monkeypatch):
+    (tmp_path / "2024-06.json").write_text(json.dumps({"status": "ok"}))
+    (tmp_path / "2024-07.json").write_text(json.dumps({"status": "failed"}))
+    monkeypatch.setattr(C, "CYCLES", tmp_path)
+    assert C.last_done() == "2024-06"
