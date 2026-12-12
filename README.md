@@ -37,6 +37,8 @@ flowchart TD
 | Promotion margin of 2% MAE on an unseen month | Avoids switching models on noise |
 | State = last successful cycle | A failed month is retried automatically |
 | Code on `main`, state on a `state` branch | Ephemeral runners stay stateless; only `main` writes production state |
+| Route medians built from the training window and shipped in the bundle | No leakage from the scored month; training and scoring use the same lookup table |
+| Train with absolute-error loss | The gate judges MAE; squared error learns the mean of a right-skewed target |
 
 ## Results (MAE in minutes)
 
@@ -57,13 +59,36 @@ flowchart TD
 
 The median-duration baseline scores about 8-9 minutes. The January-May rise in error looked like a trend but was seasonal: summer trips got shorter again, and single-month challengers overfit their own month. The promotion gate prevented those unnecessary switches.
 
+### 2025–2026: a decay that retraining could not fix
+
+After the catch-up to October 2026, the production history showed `v202501w12` decaying slowly:
+
+| Signal | Value |
+|---|---|
+| Champion MAE, same month year on year (Jan–Oct 2026 vs 2025) | +8.0% on average |
+| Skill against the median baseline (Oct 2025 → Oct 2026) | 33.9% → 26.7% |
+| Monthly challengers, Jul 2025 – Oct 2026 | 13 of 16 worse than the champion, best +0.4% |
+
+Each hypothesis was tested before any change:
+
+| Hypothesis | Test | Result |
+|---|---|---|
+| Stale champion | 16 retrained challengers | Rejected: retraining did not help |
+| More missing values (10% → 31% of trips) | `slices.py`, Oct 2025 vs Oct 2026 | Rejected: the mix explains 0.05 of the 0.46 min rise; error grew in every slice |
+| Loss/metric mismatch (mean vs median) | `backtest_loss.py`, absolute-error loss | Minor: −0.2% to +1.0% |
+| No route-level travel-time signal | `backtest_loss.py`, + route median | **Root cause: +31.8%, +32.0%, +37.2%** (Oct 2025, Apr 2026, Oct 2026) |
+
+Pickup and dropoff zones were separate ID columns, so the trees had to assemble about 14,000 routes from splits on each zone. A route-level median gives the model that signal directly. On October 2026 the MAE falls from 6.88 to 4.32 minutes; a dry run of the production code on a copy of production state reproduced the +37.2%. Shipped in `v0.11.0`.
+
 ## Model evolution
 
 | Challenger design | Evidence | Outcome |
 |---|---|---|
 | Single month | Lagged the Jan-May trend; overfit its own month in summer | Replaced |
 | 3-month window | Backtest Sep-Nov 2024: beat single-month challengers 3/3 (+1.6% avg) | Missed the Jan 2025 seasonal break (bias +2.8) |
-| 12-month window + `pickup_month` | Backtest Jan 2025: +11.5%, bias +2.57 → +0.46. Production Feb 2025: +7.8% | **Current design** |
+| 12-month window + `pickup_month` | Backtest Jan 2025: +11.5%, bias +2.57 → +0.46. Production Feb 2025: +7.8% | Champion Feb 2025 – Oct 2026 |
+| + absolute-error loss | Backtests: −0.2%, +0.3%, +1.0% | Below the gate on its own |
+| + route median (training-window lookup) | Backtests: +31.8%, +32.0%, +37.2%; MAE 6.88 → 4.32 | **Current design** (`v0.11.0`) |
 
 Each change was backtested offline first, shipped through a release, and confirmed in production by the promotion gate.
 
@@ -78,13 +103,18 @@ src/bsl/
   score.py      chunked batch scoring, run manifests, champion resolution
   drift.py      PSI per feature and prediction, bias, MAE
   compare.py    champion vs challenger, atomic promotion
-  cycle.py      sensor + full monthly cycle
+  cycle.py      sensor, full monthly cycle, backfill
+  routes.py     route-median lookup (derived feature shipped in the bundle)
+  history.py    production history table from cycle logs and drift reports
+  slices.py     error by missing values and vendor (diagnosis)
+  backtest_loss.py  loss and route-feature backtest (diagnosis)
 scripts/run_cycle.sh                  cron wrapper (lock, logging)
 .github/workflows/monthly-cycle.yml   scheduled production run
 .github/workflows/ci.yml              tests on every PR
 .github/workflows/release-image.yml   publish Docker image on release tags
+.github/workflows/cycle-alert.yml     open an issue when a production cycle fails
 Dockerfile                            container image (uv, non-root)
-tests/                                21 unit tests
+tests/                                31 tests, incl. an end-to-end cycle
 ```
 
 ## Run locally
@@ -97,16 +127,18 @@ uv run python src/bsl/train.py 2024-01 2024-02 v1
 echo v1 > models/CHAMPION
 uv run python src/bsl/score.py champion 2024-02
 uv run python src/bsl/cycle.py        # process the next published month
+uv run python src/bsl/cycle.py 12     # backfill: up to 12 months, stops at the first failure
 uv run pytest -q
 ```
 
 ## Production
 
-The `monthly-cycle` workflow runs daily at 06:17 UTC from `main`. A sensor checks whether TLC has published the next month (data appears with about a two-month delay); if so, it runs the full cycle and commits the updated state to the `state` branch. Predictions are uploaded as a workflow artifact.
+The `monthly-cycle` workflow runs daily at 06:17 UTC from `main`. A sensor checks whether TLC has published the next month (data appears with about a two-month delay); if so, it runs the full cycle inside the released Docker image and commits the updated state to the `state` branch. Each cycle also rebuilds `data/reports/production_history.csv`, one row per month (MAE, missing values, drift, challenger result, baseline, decision). A failed run opens a `cycle-failure` issue and the next success closes it. A manual run accepts `months` to backfill several months at once. Predictions are uploaded as a workflow artifact.
 
 ```bash
 git fetch origin state
 git show origin/state:models/CHAMPION      # current champion
+git show origin/state:data/reports/production_history.csv
 ```
 
 ## Docker
@@ -126,6 +158,7 @@ docker run --rm -v "$PWD/data:/app/data" -v "$PWD/models:/app/models" \
 | A champion trained on a 12-month window stored the whole window as its reference month; the next cycle would have failed | Running a copy of production state in the Docker image | Hotfix `v0.5.2` + regression test |
 | Null rate in `passenger_count` / `RatecodeID` rose across all vendors to 27% (May 2025), above the 25% limit | The data contract refused the month | Per-vendor investigation showed a systemic change; limits raised deliberately to warn 30%, error 40% (`v0.6.1`) |
 | `pickup_month` showed permanent MAJOR drift | Review of the drift report | Calendar columns excluded from PSI (`v0.6.2`) |
+| Champion error up 8% year on year while no challenger passed the gate | Production history table and dashboard | Slice analysis and backtests found the missing route signal; route-median feature (`v0.11.0`) |
 
 ## Branching
 
@@ -133,10 +166,10 @@ Gitflow: `feature/*` into `develop`, `release/*` into `main` with a tag, back-me
 
 ## Roadmap
 
-- Zone-centroid distance and historical zone-pair features
+- Zone-centroid distance, next to the route median
 - Object storage (S3/R2) instead of the state branch and artifacts
 - Required status checks on `develop` and `main`
 - Drift reference: previous month or same month last year, instead of the champion's training month
-- Run the production cycle inside the published image
+- Promotion on decay: deferred, since retraining alone could not fix the 2025–2026 decay
 
 Data: [NYC TLC Trip Record Data](https://www.nyc.gov/site/tlc/about/tlc-trip-record-data.page).
