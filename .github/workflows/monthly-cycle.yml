@@ -1,0 +1,64 @@
+name: monthly-cycle
+
+on:
+  schedule:
+    - cron: "17 6 * * *"          # daily 06:17 UTC; runs from main only
+  workflow_dispatch:              # manual "Run workflow" button
+  #push:
+   # branches: [feature/github-actions]   # test runs; remove before release
+
+concurrency:                      # like flock: never two cycles at once
+  group: monthly-cycle
+  cancel-in-progress: false
+
+permissions:
+  contents: write                 # needed to push the state branch
+
+jobs:
+  cycle:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Fetch state
+        uses: actions/checkout@v4
+        with:
+          ref: state
+          path: state
+
+      - name: Restore state
+        run: |
+          mkdir -p data
+          cp -r state/models models
+          cp -r state/data/. data/
+
+      - uses: astral-sh/setup-uv@v6
+
+      - name: Install dependencies
+        run: uv sync --frozen
+
+      - name: Run cycle
+        run: uv run python -u src/bsl/cycle.py
+
+      - name: Save state
+        if: always() && github.ref == 'refs/heads/main'
+        run: |
+          rm -rf state/models state/data
+          mkdir -p state/data
+          cp -r models state/models
+          cp -r data/cycles data/reports data/runs state/data/
+          cd state
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git diff --cached --quiet || git commit -m "state after cycle $(date -u +%F)"
+          git push origin HEAD:state
+
+      - name: Upload predictions
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: predictions-${{ github.run_id }}
+          path: data/output/
+          retention-days: 30

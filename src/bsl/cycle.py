@@ -50,11 +50,13 @@ def cycle():
 
     log = {"month": ym, "started_at": now(), "steps": {}}
     try:
-        download(ym)
-        build(ym)
+        champ, ref = champion()
+        prev = shift(ym, -1)
+        for m in sorted({ref, prev, ym}):        # everything this cycle reads
+            download(m)
+            build(m)
         log["steps"]["ingest_features"] = "ok"
 
-        champ, ref = champion()
         m = score(champ, [ref, ym])               # ref month needed for drift
         log["steps"]["score"] = m["partitions"]
         if m["status"] == "failed":
