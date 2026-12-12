@@ -5,6 +5,7 @@ from validate import validate
 
 import joblib, polars as pl, pyarrow.dataset as ds, pyarrow.parquet as pq, yaml
 
+import sklearn
 from features import to_matrix
 
 FEAT, OUT = Path("data/features"), Path("data/output")
@@ -19,6 +20,10 @@ def now():
 def load_bundle(version):
     d = MODELS / version
     spec = yaml.safe_load((d / "feature_spec.yaml").read_text())
+    trained = json.loads((d / "meta.json").read_text()).get("sklearn_version")
+    if trained and trained.split(".")[:2] != sklearn.__version__.split(".")[:2]:
+        raise RuntimeError(f"{version} was trained with scikit-learn {trained}, "
+                           f"running {sklearn.__version__}: retrain it or pin the version")
     return joblib.load(d / "model.joblib"), spec
 
 
