@@ -4,6 +4,7 @@ Same feature function (pickup_features), route table and to_matrix as the batch
 pipeline, so a trip gets the same prediction online as in batch: no train/serve skew.
 Run from a folder that holds models/:  uvicorn --app-dir src/bsl serve:app
 """
+import time
 from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
@@ -35,6 +36,15 @@ class Trip(BaseModel):
 
 class Prediction(BaseModel):
     duration_min: float
+    model_version: str
+
+
+class Batch(BaseModel):
+    trips: list[Trip] = Field(min_length=1, max_length=1000)
+
+
+class BatchPrediction(BaseModel):
+    duration_min: list[float]
     model_version: str
 
 
@@ -79,6 +89,14 @@ async def lifespan(app):
 app = FastAPI(title="batch-scoring-lab online scoring", lifespan=lifespan)
 
 
+@app.middleware("http")
+async def server_timing(request, call_next):
+    t0 = time.perf_counter()
+    response = await call_next(request)
+    response.headers["x-process-time-ms"] = f"{(time.perf_counter() - t0) * 1000:.2f}"   # server-side time only
+    return response
+
+
 @app.get("/", include_in_schema=False)
 def root():
     return RedirectResponse("/docs")         # the bare address opens the interactive API page
@@ -93,3 +111,10 @@ def health():
 def predict(trip: Trip):
     pred = float(predict_frame(to_frame([trip]))[0])
     return Prediction(duration_min=round(pred, 2), model_version=STATE["version"])
+
+
+@app.post("/predict/batch", response_model=BatchPrediction)
+def predict_batch(batch: Batch):
+    """Many trips in one call: the per-request overhead is paid once."""
+    preds = predict_frame(to_frame(batch.trips))
+    return BatchPrediction(duration_min=[round(float(p), 2) for p in preds], model_version=STATE["version"])
