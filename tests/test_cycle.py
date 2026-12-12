@@ -21,3 +21,12 @@ def test_last_done_ignores_failed_cycles(tmp_path, monkeypatch):
 
 def test_window_spans_year_boundary():
     assert C.window("2025-02") == ["2024-11", "2024-12", "2025-01"]
+
+
+def test_window_spans_year_boundary():
+    assert C.window("2025-02", k=3) == ["2024-11", "2024-12", "2025-01"]
+
+
+def test_default_window_is_one_year():
+    w = C.window("2025-01")
+    assert len(w) == 12 and w[0] == "2024-01" and w[-1] == "2024-12"
