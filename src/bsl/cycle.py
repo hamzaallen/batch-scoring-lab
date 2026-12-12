@@ -99,5 +99,18 @@ def cycle():
     return 0 if log["status"] == "ok" else 1
 
 
+def run(max_months=1):
+    """Backfill: process up to max_months published months in order.
+    Stops when the next month is not published, or at the first failure."""
+    for _ in range(max_months):
+        ym = shift(last_done(), 1)
+        if not available(ym):
+            print(f"{ym}: not published yet, nothing to do")
+            return 0
+        if cycle() != 0:
+            return 1
+    return 0
+
+
 if __name__ == "__main__":
-    sys.exit(cycle())
+    sys.exit(run(int(sys.argv[1]) if len(sys.argv) > 1 else 1))
