@@ -30,3 +30,11 @@ def test_window_spans_year_boundary():
 def test_default_window_is_one_year():
     w = C.window("2025-01")
     assert len(w) == 12 and w[0] == "2024-01" and w[-1] == "2024-12"
+
+def test_champion_reference_is_last_month_of_window(tmp_path, monkeypatch):
+    (tmp_path / "CHAMPION").write_text("vx\n")
+    (tmp_path / "vx").mkdir()
+    (tmp_path / "vx" / "meta.json").write_text(
+        json.dumps({"train_partition": "2024-11,2024-12,2025-01"}))
+    monkeypatch.setattr(C, "MODELS", tmp_path)
+    assert C.champion() == ("vx", "2025-01")
