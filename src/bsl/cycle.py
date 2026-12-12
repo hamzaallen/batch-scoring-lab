@@ -8,6 +8,7 @@ from features import build
 from score import run as score
 from train import train
 from compare import main as compare
+from history import build as build_history
 from drift import report as drift
 
 MODELS, CYCLES = Path("models"), Path("data/cycles")
@@ -91,6 +92,10 @@ def cycle():
     log["finished_at"] = now()
     CYCLES.mkdir(parents=True, exist_ok=True)
     (CYCLES / f"{ym}.json").write_text(json.dumps(log, indent=2, default=str))
+    try:
+        build_history()
+    except Exception:
+        print(f"ALERT: history rebuild failed\n{traceback.format_exc()}", file=sys.stderr)
     return 0 if log["status"] == "ok" else 1
 
 
