@@ -68,3 +68,17 @@ def test_online_equals_batch_for_the_same_trips(client):
 def test_root_opens_the_docs(client):
     r = client.get("/", follow_redirects=False)
     assert r.status_code in (302, 307) and r.headers["location"] == "/docs"
+
+
+def test_batch_matches_single_and_is_bounded(client):
+    trips = [{**TRIP, "pickup_zone": z} for z in (1, 2, 3, 4)]
+    batch = client.post("/predict/batch", json={"trips": trips}).json()["duration_min"]
+    single = [client.post("/predict", json=t).json()["duration_min"] for t in trips]
+    assert batch == single
+    assert client.post("/predict/batch", json={"trips": [TRIP] * 1001}).status_code == 422
+    assert client.post("/predict/batch", json={"trips": []}).status_code == 422
+
+
+def test_server_timing_header(client):
+    r = client.post("/predict", json=TRIP)
+    assert float(r.headers["x-process-time-ms"]) > 0
