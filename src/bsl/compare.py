@@ -27,13 +27,19 @@ def main(champion, challenger, ym):
         print(f"{name}: MAE {m['mae']:.3f} | bias {m['bias']:+.3f}")
     print(f"MAE gain: {gain:+.1%} (threshold {MIN_GAIN:.0%})")
 
-    if gain >= MIN_GAIN:
+    promoted = gain >= MIN_GAIN
+    if promoted:
         tmp = MODELS / "CHAMPION.tmp"
         tmp.write_text(challenger + "\n")
         tmp.rename(MODELS / "CHAMPION")          # atomic switch
         print(f"PROMOTED {challenger}")
     else:
         print(f"KEEP {champion}")
+
+    return {"champion": champion, "challenger": challenger,
+            "champion_mae": round(a["mae"], 4), "challenger_mae": round(b["mae"], 4),
+            "champion_bias": round(a["bias"], 4), "challenger_bias": round(b["bias"], 4),
+            "gain": round(gain, 4), "threshold": MIN_GAIN, "promoted": promoted}
 
 
 if __name__ == "__main__":
