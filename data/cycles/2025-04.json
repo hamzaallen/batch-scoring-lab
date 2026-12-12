@@ -1,0 +1,25 @@
+{
+  "month": "2025-04",
+  "started_at": "2026-12-12T12:38:01.948556+00:00",
+  "steps": {
+    "ingest_features": "ok",
+    "score": {
+      "2025-01": {
+        "status": "scored",
+        "rows": 3433079,
+        "warnings": [],
+        "seconds": 14.4
+      },
+      "2025-04": {
+        "status": "scored",
+        "rows": 3888963,
+        "warnings": [],
+        "seconds": 17.39
+      }
+    },
+    "drift": "ok"
+  },
+  "champion_after": "v202501w12",
+  "status": "ok",
+  "finished_at": "2026-12-12T12:39:13.207597+00:00"
+}
