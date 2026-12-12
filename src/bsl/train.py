@@ -7,19 +7,23 @@ from sklearn.ensemble import HistGradientBoostingRegressor
 from sklearn.metrics import mean_absolute_error
 
 from features import CAT, NUM, TARGET, to_matrix   # single source of truth
+import routes
 
 FEAT = Path("data/features")
 MODELS = Path("models")
 FEATURES = CAT + NUM                    # column order is part of the contract
+DERIVED = [routes.COLUMN]               # joined from the bundle's routes.parquet
 SAMPLE, SEED = 500_000, 42
 
 
-def load(ym, n=None):
+def load(ym, n=None, table=None):
     df = pl.read_parquet(FEAT / f"ym={ym}" / "part-0.parquet",
                          columns=FEATURES + [TARGET])
     if n and df.height > n:
         df = df.sample(n, seed=SEED)
-    X = to_matrix(df, FEATURES)   # nulls -> NaN
+    if table is not None:
+        df = routes.add(df, table)
+    X = to_matrix(df, FEATURES + DERIVED if table is not None else FEATURES)   # nulls -> NaN
     return X, df[TARGET].to_numpy()
 
 
@@ -37,12 +41,16 @@ def train(train_ym, valid_ym, version):
         sys.exit(f"{out} exists: versions are immutable, choose a new one")
 
     months = train_ym.split(",")                     # one month or a window
-    parts = [load(m, SAMPLE // len(months)) for m in months]
+    table = routes.build_table(months)               # training window only: no leakage
+    if table[routes.COLUMN].drop_nulls().n_unique() < 2:   # too little data (tests, tiny windows)
+        print("route table too small: training without the route feature")
+        table = None
+    parts = [load(m, SAMPLE // len(months), table) for m in months]
     X_tr = np.vstack([p[0] for p in parts])
     y_tr = np.concatenate([p[1] for p in parts])
-    X_va, y_va = load(valid_ym, SAMPLE)
+    X_va, y_va = load(valid_ym, SAMPLE, table)
 
-    model = HistGradientBoostingRegressor(max_iter=200, random_state=SEED)
+    model = HistGradientBoostingRegressor(loss="absolute_error", max_iter=200, random_state=SEED)
     model.fit(X_tr, y_tr)                    # handles NaN natively
 
     mae = mean_absolute_error(y_va, model.predict(X_va))
@@ -54,14 +62,16 @@ def train(train_ym, valid_ym, version):
     tmp.mkdir(parents=True)
 
     joblib.dump(model, tmp / "model.joblib")
-    spec = {"features": FEATURES, "dtype": "float32", "target": TARGET,
+    if table is not None:
+        table.write_parquet(tmp / "routes.parquet")
+    spec = {"features": FEATURES, "derived": DERIVED if table is not None else [], "dtype": "float32", "target": TARGET,
             "filters": {TARGET: [1, 120]}}
     (tmp / "feature_spec.yaml").write_text(yaml.safe_dump(spec, sort_keys=False))
     meta = {
         "version": version,
         "created_at": datetime.now(timezone.utc).isoformat(),
         "train_partition": months[-1], "train_partitions": months, "valid_partition": valid_ym,
-        "train_rows": len(y_tr),
+        "train_rows": len(y_tr), "loss": "absolute_error", "routes": 0 if table is None else table.height,
         "metrics": {"valid_mae": round(mae, 3),
                     "baseline_mae": round(mae_base, 3)},
         "git_commit": git_commit(),
