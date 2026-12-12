@@ -1,0 +1,109 @@
+# batch-scoring-lab
+
+![ci](https://github.com/hamzaallen/batch-scoring-lab/actions/workflows/ci.yml/badge.svg)
+
+A production-style **batch ML inference pipeline** on NYC Yellow Taxi data. Every month it ingests the newly published trips, validates them against a data contract, scores them with the current champion model, monitors drift, trains a challenger and promotes it only if it is clearly better. It runs unattended on GitHub Actions.
+
+**Task:** predict trip duration using only information known at pickup.
+
+## Architecture
+
+```mermaid
+flowchart TD
+    A[Ingest<br/>raw Parquet, ym= partitions] --> B[Build features<br/>pickup-time only, row_id]
+    B --> C[Validate contract<br/>errors refuse, warnings flag]
+    C --> D[Batch score<br/>chunked, atomic, idempotent]
+    D --> E[Predictions + run manifest]
+    E --> F[Drift report<br/>PSI, bias, MAE]
+    B --> T[Train challenger]
+    T --> M[Model bundles<br/>immutable versions]
+    M --> P[CHAMPION pointer]
+    P --> D
+    E --> X[Champion vs challenger<br/>promote if MAE gain >= 2%]
+    X --> P
+```
+
+## Design decisions
+
+| Decision | Why |
+|---|---|
+| Features limited to what is known at pickup | Trip distance, fares and dropoff time would leak the target |
+| Write to `.tmp`, then atomic rename | A crash never leaves a half-written file that downstream steps trust |
+| Skip partitions already processed | Every stage is idempotent, so reruns and retries are safe |
+| Data contract with errors and warnings | Broken data is refused; shifting data is scored but flagged |
+| Explicit missingness column | PSI drops nulls, so a null-rate shift is only visible through the mask |
+| Immutable model bundles (weights, feature spec, metadata, git commit) | Every prediction is traceable to the exact model and code |
+| Champion as a pointer file | Promotion and rollback are a one-line atomic switch |
+| Promotion margin of 2% MAE on an unseen month | Avoids switching models on noise |
+| State = last successful cycle | A failed month is retried automatically |
+| Code on `main`, state on a `state` branch | Ephemeral runners stay stateless; only `main` writes production state |
+
+## Results (2024, MAE in minutes)
+
+| Month | Champion MAE | Bias | Decision |
+|---|---|---|---|
+| Feb | 5.04 | -0.52 | v1 (trained on Jan) |
+| Mar | 5.30 | -0.99 | Null-rate warning |
+| Apr | 5.42 | -1.23 | Challenger +1.1%: kept v1 |
+| May | 6.02 | -2.11 | Challenger +2.4%: **promoted v3** |
+| Jun | 5.74 | -0.76 | Kept v3 |
+| Jul | 5.56 | +0.08 | Kept v3 |
+| Aug | 5.57 | +0.16 | Kept v3 |
+| Sep | 6.27 | -1.78 | Kept v3 |
+| Oct | 5.96 | -1.38 | Kept v3 |
+| Dec | | | Challenger +2.5%: **promoted v202411** |
+
+The median-duration baseline scores about 8-9 minutes. The January-May rise in error looked like a trend but was seasonal: summer trips got shorter again, and single-month challengers overfit their own month. The promotion gate prevented those unnecessary switches.
+
+## Repository layout
+
+```
+src/bsl/
+  ingest.py     download a month of raw Parquet (idempotent, atomic)
+  features.py   pickup-time features, row_id, missingness mask, to_matrix
+  validate.py   data contract: errors and warnings in one pass
+  train.py      temporal validation, immutable model bundle
+  score.py      chunked batch scoring, run manifests, champion resolution
+  drift.py      PSI per feature and prediction, bias, MAE
+  compare.py    champion vs challenger, atomic promotion
+  cycle.py      sensor + full monthly cycle
+scripts/run_cycle.sh                  cron wrapper (lock, logging)
+.github/workflows/monthly-cycle.yml   scheduled production run
+.github/workflows/ci.yml              tests on every PR
+tests/                                17 unit tests
+```
+
+## Run locally
+
+```bash
+uv sync
+uv run python src/bsl/ingest.py 2024-01 2024-02
+uv run python src/bsl/features.py 2024-01 2024-02
+uv run python src/bsl/train.py 2024-01 2024-02 v1
+echo v1 > models/CHAMPION
+uv run python src/bsl/score.py champion 2024-02
+uv run python src/bsl/cycle.py        # process the next published month
+uv run pytest -q
+```
+
+## Production
+
+The `monthly-cycle` workflow runs daily at 06:17 UTC from `main`. A sensor checks whether TLC has published the next month (data appears with about a two-month delay); if so, it runs the full cycle and commits the updated state to the `state` branch. Predictions are uploaded as a workflow artifact.
+
+```bash
+git fetch origin state
+git show origin/state:models/CHAMPION      # current champion
+```
+
+## Branching
+
+Gitflow: `feature/*` into `develop`, `release/*` into `main` with a tag, back-merged into `develop`. CI runs on every pull request.
+
+## Roadmap
+
+- Train challengers on a rolling 3-month window
+- Zone-centroid distance and historical zone-pair features
+- Object storage (S3/R2) instead of the state branch and artifacts
+- Required status checks on `develop` and `main`
+
+Data: [NYC TLC Trip Record Data](https://www.nyc.gov/site/tlc/about/tlc-trip-record-data.page).
