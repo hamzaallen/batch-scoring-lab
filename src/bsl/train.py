@@ -60,7 +60,7 @@ def train(train_ym, valid_ym, version):
     meta = {
         "version": version,
         "created_at": datetime.now(timezone.utc).isoformat(),
-        "train_partition": train_ym, "valid_partition": valid_ym,
+        "train_partition": months[-1], "train_partitions": months, "valid_partition": valid_ym,
         "train_rows": len(y_tr),
         "metrics": {"valid_mae": round(mae, 3),
                     "baseline_mae": round(mae_base, 3)},

@@ -46,7 +46,7 @@ def available(ym):
 def champion():
     v = (MODELS / "CHAMPION").read_text().strip()
     meta = json.loads((MODELS / v / "meta.json").read_text())
-    return v, meta["train_partition"]
+    return v, meta["train_partition"].split(",")[-1]
 
 
 def cycle():
