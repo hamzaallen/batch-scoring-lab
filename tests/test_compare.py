@@ -22,6 +22,7 @@ def test_promotes_and_returns_result(tmp_path, monkeypatch):
     setup(tmp_path, monkeypatch, 1.0, 0.5)
     r = compare.main("vA", "vB", YM)
     assert r["promoted"] and r["gain"] == 0.5
+    assert r["baseline_mae"] == 10.0          # |y - median 25| = 15, 5, 5, 15
     assert (tmp_path / "models/CHAMPION").read_text().strip() == "vB"
 
 
