@@ -8,8 +8,6 @@ on:
       months:
         description: "Months to process in this run (backfill)"
         default: "1"
-  #push:
-   # branches: [feature/github-actions]   # test runs; remove before release
 
 concurrency:                      # like flock: never two cycles at once
   group: monthly-cycle
@@ -22,7 +20,7 @@ permissions:
 jobs:
   cycle:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60            # room for backfills of several months
     steps:
       - uses: actions/checkout@v7
 

@@ -28,3 +28,12 @@ def test_respects_the_limit(monkeypatch):
 def test_stops_at_first_failure(monkeypatch):
     done = fake(monkeypatch, "2025-12", [0, 1, 0])
     assert cyc.run(5) == 1 and done == ["2025-01", "2025-02"]
+
+
+def test_network_error_in_sensor_means_not_published(monkeypatch):
+    import requests
+
+    def boom(*a, **k):
+        raise requests.ConnectionError("network down")
+    monkeypatch.setattr(cyc.requests, "head", boom)
+    assert cyc.available("2026-11") is False

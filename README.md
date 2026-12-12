@@ -6,6 +6,11 @@ A production-style **batch ML inference pipeline** on NYC Yellow Taxi data. Ever
 
 **Task:** predict trip duration using only information known at pickup.
 
+**Assumptions**
+
+- The destination zone (`DOLocationID`) is treated as known at pickup, as it is for app and dispatch bookings; for a street hail it is not. The route-median feature, and its gain, depend on this.
+- Trips shorter than 1 or longer than 120 minutes are dropped as broken records before scoring and evaluation. That filter uses the dropoff time, so a live system would score every trip and apply it only when measuring error.
+
 ## Architecture
 
 ```mermaid
@@ -42,7 +47,7 @@ flowchart TD
 
 ## Results (MAE in minutes)
 
-| Month | Champion MAE | Bias | Decision |
+| Month (2024 unless noted) | Champion MAE | Bias | Decision |
 |---|---|---|---|
 | Feb | 5.04 | -0.52 | v1 (trained on Jan) |
 | Mar | 5.30 | -0.99 | Null-rate warning |
@@ -108,13 +113,13 @@ src/bsl/
   history.py    production history table from cycle logs and drift reports
   slices.py     error by missing values and vendor (diagnosis)
   backtest_loss.py  loss and route-feature backtest (diagnosis)
-scripts/run_cycle.sh                  cron wrapper (lock, logging)
+scripts/run_cycle.sh                  local cron alternative (lock, logging)
 .github/workflows/monthly-cycle.yml   scheduled production run
 .github/workflows/ci.yml              tests on every PR
 .github/workflows/release-image.yml   publish Docker image on release tags
 .github/workflows/cycle-alert.yml     open an issue when a production cycle fails
 Dockerfile                            container image (uv, non-root)
-tests/                                31 tests, incl. an end-to-end cycle
+tests/                                33 tests, incl. an end-to-end cycle
 ```
 
 ## Run locally
