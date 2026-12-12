@@ -14,6 +14,12 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
+      - name: Tag matches pyproject version
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          v="v$(grep -m1 '^version' pyproject.toml | cut -d'"' -f2)"
+          [ "$v" = "$TAG" ] || { echo "tag $TAG does not match pyproject.toml ($v)"; exit 1; }
       - uses: docker/login-action@v4
         with:
           registry: ghcr.io
