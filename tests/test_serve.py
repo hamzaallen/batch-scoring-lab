@@ -82,3 +82,16 @@ def test_batch_matches_single_and_is_bounded(client):
 def test_server_timing_header(client):
     r = client.post("/predict", json=TRIP)
     assert float(r.headers["x-process-time-ms"]) > 0
+
+
+def test_one_openmp_thread_per_prediction(client, monkeypatch):
+    """Checked inside the request: OpenMP limits are per thread."""
+    from threadpoolctl import threadpool_info
+    seen, real = [], serve.STATE["model"].predict
+
+    def spy(X):
+        seen.extend(i["num_threads"] for i in threadpool_info() if i["user_api"] == "openmp")
+        return real(X)
+    monkeypatch.setattr(serve.STATE["model"], "predict", spy)
+    assert client.post("/predict", json=TRIP).status_code == 200
+    assert seen and all(n == 1 for n in seen)

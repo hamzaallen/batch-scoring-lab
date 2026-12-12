@@ -14,6 +14,7 @@ import polars as pl
 from fastapi import FastAPI
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field
+from threadpoolctl import ThreadpoolController
 
 import routes
 from features import pickup_features, to_matrix
@@ -22,6 +23,7 @@ from score import load_bundle
 MODELS = Path("models")
 NYC = ZoneInfo("America/New_York")      # TLC timestamps are naive New York local time
 STATE = {}
+THREADS = ThreadpoolController()        # created once; limiting per call costs ~10 us
 
 
 class Trip(BaseModel):
@@ -77,7 +79,12 @@ def predict_frame(df):
     if spec.get("route_table") is not None:
         df = routes.add(df, spec["route_table"])
     cols = spec["features"] + spec.get("derived", [])
-    return STATE["model"].predict(to_matrix(df, cols, spec["dtype"]))
+    X = to_matrix(df, cols, spec["dtype"])
+    # One OpenMP thread per prediction. sklearn would otherwise start a thread per core for every
+    # request, and concurrent requests fight for the cores (measured: 43 -> 145 trips/s at 4 callers).
+    # OpenMP limits are per thread, so the limit is set here, in the thread that serves the request.
+    with THREADS.limit(limits=1, user_api="openmp"):
+        return STATE["model"].predict(X)
 
 
 @asynccontextmanager
