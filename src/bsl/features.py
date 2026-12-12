@@ -10,6 +10,19 @@ NUM = ["passenger_count", "passenger_count_missing", "pickup_hour", "pickup_dow"
 TARGET = "duration_min"
 
 
+def pickup_features(frame):
+    """Features known at pickup, from tpep_pickup_datetime and passenger_count.
+    Shared by batch build() and online serving: one code path, so no train/serve skew."""
+    pickup = pl.col("tpep_pickup_datetime")
+    return frame.with_columns(
+        pickup.dt.hour().alias("pickup_hour"),
+        pickup.dt.weekday().alias("pickup_dow"),
+        pickup.dt.month().alias("pickup_month"),
+        pl.col("passenger_count").is_null().cast(pl.Int8)
+          .alias("passenger_count_missing"),       # explicit mask, no silent fill
+    )
+
+
 def build(ym: str) -> Path:
     src = RAW / f"ym={ym}" / "part-0.parquet"
     out = FEAT / f"ym={ym}" / "part-0.parquet"
@@ -25,14 +38,8 @@ def build(ym: str) -> Path:
         pl.scan_parquet(src)
         .with_row_index("row_id")                  # position in raw file: join key back
         .filter(pickup.dt.strftime("%Y-%m") == ym) # drop rows from the wrong month
-        .with_columns(
-            ((dropoff - pickup).dt.total_seconds() / 60).alias(TARGET),
-            pickup.dt.hour().alias("pickup_hour"),
-            pickup.dt.weekday().alias("pickup_dow"),
-            pickup.dt.month().alias("pickup_month"),
-            pl.col("passenger_count").is_null().cast(pl.Int8)
-              .alias("passenger_count_missing"),   # explicit mask, no silent fill
-        )
+        .with_columns(((dropoff - pickup).dt.total_seconds() / 60).alias(TARGET))
+        .pipe(pickup_features)                     # same code path as online serving
         .filter(pl.col(TARGET).is_between(1, 120)) # drop broken trips
         .select(["row_id", *CAT, *NUM, TARGET])
         .collect()

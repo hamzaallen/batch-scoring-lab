@@ -30,3 +30,11 @@ def test_build_keeps_raw_row_id_and_drops_wrong_month_and_broken_trips(tmp_path,
     assert df["row_id"].to_list() == [2]                    # row_id is the raw position, kept after filters
     assert df["duration_min"][0] == 15.0
     assert df["passenger_count_missing"][0] == 1            # explicit mask for the null
+
+
+def test_pickup_features_on_a_single_request_row():
+    from datetime import datetime
+    row = pl.DataFrame({"tpep_pickup_datetime": [datetime(2026, 11, 3, 8, 30)], "passenger_count": [None]},
+                       schema={"tpep_pickup_datetime": pl.Datetime("us"), "passenger_count": pl.Int64})
+    f = F.pickup_features(row).row(0, named=True)
+    assert (f["pickup_hour"], f["pickup_dow"], f["pickup_month"], f["passenger_count_missing"]) == (8, 2, 11, 1)
