@@ -167,13 +167,13 @@ docker run --rm -v "$PWD/data:/app/data" -v "$PWD/models:/app/models" \
 
 ## Branching
 
-Gitflow: `feature/*` into `develop`, `release/*` into `main` with a tag, back-merged into `develop`. CI runs on every pull request.
+Gitflow: `feature/*` into `develop`, `release/*` into `main` with a tag, back-merged into `develop`. CI runs on every pull request. `main` is protected: it requires the `test`, `docker` and `version` checks, and a release must bump the version in `pyproject.toml`. `scripts/release.sh X.Y.Z` runs the whole release.
 
 ## Roadmap
 
 - Zone-centroid distance, next to the route median
 - Object storage (S3/R2) instead of the state branch and artifacts
-- Required status checks on `develop` and `main`
+- Linting (ruff) in CI
 - Drift reference: previous month or same month last year, instead of the champion's training month
 - Promotion on decay: deferred, since retraining alone could not fix the 2025–2026 decay
 
