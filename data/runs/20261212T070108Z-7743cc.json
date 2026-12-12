@@ -1,0 +1,24 @@
+{
+  "run_id": "20261212T070108Z-7743cc",
+  "model_version": "v3",
+  "started_at": "2026-12-12T07:01:08.025641+00:00",
+  "partitions": {
+    "2024-03": {
+      "status": "scored",
+      "rows": 3538513,
+      "warnings": [
+        "RatecodeID: null fraction 0.120 > 0.1",
+        "passenger_count: null fraction 0.120 > 0.1"
+      ],
+      "seconds": 23.49
+    },
+    "2024-12": {
+      "status": "scored",
+      "rows": 3616658,
+      "warnings": [],
+      "seconds": 23.52
+    }
+  },
+  "finished_at": "2026-12-12T07:01:55.038777+00:00",
+  "status": "ok"
+}
