@@ -40,6 +40,18 @@ def post(path, payload):
         return (time.perf_counter() - t0) * 1000, float("nan"), False
 
 
+def wait_ready(timeout=60):
+    """Poll /health until the model is loaded, instead of guessing a sleep."""
+    t0 = time.time()
+    while time.time() - t0 < timeout:
+        try:
+            with urllib.request.urlopen(URL + "/health", timeout=2) as r:
+                return json.loads(r.read())["model_version"]
+        except (urllib.error.URLError, ConnectionError, TimeoutError):
+            time.sleep(1)
+    sys.exit(f"server at {URL} not ready after {timeout}s: check its log")
+
+
 def run(label, concurrency, n, path, make, per_call=1):
     payloads = [make() for _ in range(n)]
     t0 = time.perf_counter()
@@ -49,18 +61,21 @@ def run(label, concurrency, n, path, make, per_call=1):
     ms, server = np.array([r[0] for r in res]), np.array([r[1] for r in res])
     errors = sum(not r[2] for r in res)
     p50, p95, p99 = np.percentile(ms, [50, 95, 99])
-    print(f"{label:<22}{concurrency:>4}{n * per_call / wall:>9.0f}{p50:>9.1f}{p95:>9.1f}{p99:>9.1f}{np.nanmedian(server):>10.1f}{errors:>7}")
-    return p95
+    print(f"{label:<22}{concurrency:>4}{n * per_call / wall:>9.0f}{p50:>9.1f}{p95:>9.1f}{p99:>9.1f}{(np.nanmedian(server) if np.isfinite(server).any() else float('nan')):>10.1f}{errors:>7}")
+    return p95, errors
 
 
 if __name__ == "__main__":
-    post("/predict", trip())                                     # warm-up
-    for _ in range(20):
+    print(f"serving {wait_ready()} at {URL}")
+    for _ in range(20):                                          # warm-up
         post("/predict", trip())
     print(f"{'':<22}{'conc':>4}{'trips/s':>9}{'p50 ms':>9}{'p95 ms':>9}{'p99 ms':>9}{'server ms':>10}{'errors':>7}")
-    p95_single = run("/predict", 1, N, "/predict", trip)
+    p95_single, errors = run("/predict", 1, N, "/predict", trip)
     for c in (4, 16):
-        run("/predict", c, N, "/predict", trip)
-    run("/predict/batch x100", 1, max(N // 20, 10), "/predict/batch", lambda: {"trips": [trip() for _ in range(100)]}, per_call=100)
-    verdict = "PASS" if p95_single <= BUDGET_P95_MS else "FAIL"
-    print(f"\nbudget: p95 <= {BUDGET_P95_MS} ms for a single caller -> {verdict} ({p95_single:.1f} ms)")
+        errors += run("/predict", c, N, "/predict", trip)[1]
+    errors += run("/predict/batch x100", 1, max(N // 20, 10), "/predict/batch",
+                  lambda: {"trips": [trip() for _ in range(100)]}, per_call=100)[1]
+    ok = errors == 0 and p95_single <= BUDGET_P95_MS
+    print(f"\nbudget: p95 <= {BUDGET_P95_MS} ms for a single caller, no errors -> "
+          f"{'PASS' if ok else 'FAIL'} (p95 {p95_single:.1f} ms, {errors} errors)")
+    sys.exit(0 if ok else 1)
