@@ -41,7 +41,11 @@ def last_done():
 
 
 def available(ym):
-    return requests.head(URL.format(ym=ym), timeout=30).status_code == 200
+    try:
+        return requests.head(URL.format(ym=ym), timeout=30).status_code == 200
+    except requests.RequestException as e:          # network hiccup: not a failure, retry next run
+        print(f"{ym}: availability check failed ({e!r}), will retry next run")
+        return False
 
 
 def champion():
@@ -60,7 +64,7 @@ def cycle():
     try:
         champ, ref = champion()
         train_months = window(ym)
-        for m in sorted({ref, ym, *train_months}):   # everything this cycle reads:        # everything this cycle reads
+        for m in sorted({ref, ym, *train_months}):   # everything this cycle reads
             download(m)
             build(m)
         log["steps"]["ingest_features"] = "ok"
@@ -73,8 +77,7 @@ def cycle():
         drift(champ, ref, ym)
         log["steps"]["drift"] = "ok"
 
-        prev = shift(ym, -1)
-        chall = "v" + train_months[-1].replace("-", "") + f"w{WINDOW}"   # e.g. v202412w3
+        chall = "v" + train_months[-1].replace("-", "") + f"w{WINDOW}"   # e.g. v202609w12
         if chall != champ:
             if not (MODELS / chall).exists():
                 train(",".join(train_months), ym, chall)
