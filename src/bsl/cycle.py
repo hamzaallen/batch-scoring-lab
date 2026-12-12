@@ -78,7 +78,9 @@ def cycle():
             if not (MODELS / chall).exists():
                 train(",".join(train_months), ym, chall)
             score(chall, [ym])
-            compare(champ, chall, ym)
+            log["steps"]["compare"] = compare(champ, chall, ym)
+        else:
+            log["steps"]["compare"] = "skipped: challenger is the champion"
         log["champion_after"] = (MODELS / "CHAMPION").read_text().strip()
         log["status"] = "ok"
     except Exception:
