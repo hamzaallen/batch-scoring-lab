@@ -7,6 +7,7 @@ from sklearn.ensemble import HistGradientBoostingRegressor
 from sklearn.metrics import mean_absolute_error
 
 from features import CAT, NUM, TARGET, to_matrix   # single source of truth
+import reference
 import routes
 
 FEAT = Path("data/features")
@@ -52,6 +53,7 @@ def train(train_ym, valid_ym, version):
 
     model = HistGradientBoostingRegressor(loss="absolute_error", max_iter=200, random_state=SEED)
     model.fit(X_tr, y_tr)                    # handles NaN natively
+    profile = reference.build(X_tr, FEATURES, model.predict(X_tr))   # what the model learned from
 
     mae = mean_absolute_error(y_va, model.predict(X_va))
     mae_base = mean_absolute_error(y_va, np.full_like(y_va, np.median(y_tr)))
@@ -67,6 +69,7 @@ def train(train_ym, valid_ym, version):
     spec = {"features": FEATURES, "derived": DERIVED if table is not None else [], "dtype": "float32", "target": TARGET,
             "filters": {TARGET: [1, 120]}}
     (tmp / "feature_spec.yaml").write_text(yaml.safe_dump(spec, sort_keys=False))
+    (tmp / reference.FILE).write_text(json.dumps(profile))
     meta = {
         "version": version,
         "created_at": datetime.now(timezone.utc).isoformat(),

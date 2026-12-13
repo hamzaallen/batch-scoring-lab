@@ -19,21 +19,30 @@ def psi(r, c):
     return float(np.sum((c - r) * np.log(c / r)))
 
 
+def psi_counts(ref_values, ref_counts, cur_values, cur_counts):
+    """PSI from two frequency tables: the values seen and how often each occurs."""
+    cats = np.union1d(ref_values, cur_values)
+    r, c = np.zeros(len(cats)), np.zeros(len(cats))
+    r[np.searchsorted(cats, ref_values)] = ref_counts / ref_counts.sum()
+    c[np.searchsorted(cats, cur_values)] = cur_counts / cur_counts.sum()
+    return psi(r, c)
+
+
 def psi_categorical(ref, cur):
     """For discrete columns: compare category frequencies."""
-    rv, rc = np.unique(ref, return_counts=True)
-    cv, cc = np.unique(cur, return_counts=True)
-    cats = np.union1d(rv, cv)
-    r, c = np.zeros(len(cats)), np.zeros(len(cats))
-    r[np.searchsorted(cats, rv)] = rc / rc.sum()
-    c[np.searchsorted(cats, cv)] = cc / cc.sum()
-    return psi(r, c)
+    return psi_counts(*np.unique(ref, return_counts=True), *np.unique(cur, return_counts=True))
+
+
+def quantile_edges(ref, bins=10):
+    """Bin edges from reference quantiles, open at both ends."""
+    edges = np.unique(np.quantile(ref, np.linspace(0, 1, bins + 1)))
+    edges[0], edges[-1] = -np.inf, np.inf
+    return edges
 
 
 def psi_quantile(ref, cur, bins=10):
     """For continuous columns: bins from reference quantiles."""
-    edges = np.unique(np.quantile(ref, np.linspace(0, 1, bins + 1)))
-    edges[0], edges[-1] = -np.inf, np.inf
+    edges = quantile_edges(ref, bins)
     r = np.histogram(ref, edges)[0] / len(ref)
     c = np.histogram(cur, edges)[0] / len(cur)
     return psi(r, c)
