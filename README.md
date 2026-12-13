@@ -130,7 +130,8 @@ scripts/zone_centroids.py            zone centres from the TLC shapefile (run on
 scripts/run_cycle.sh                  local cron alternative (lock, logging)
 scripts/kind.sh                       local Kubernetes: cluster, images, chart, checks
 scripts/aws.sh                        AWS foundations with Terraform: plan, apply, outputs, destroy
-infra/                                Terraform: state bucket (bootstrap); models bucket, ECR, GitHub role (base)
+infra/                                Terraform: state bucket (bootstrap); models bucket, ECR, GitHub role (base);
+                                      practice session: VPC, EKS, RDS (cluster)
 deploy/chart/                         Helm chart: API + model-sync sidecar, autoscaling, cycle CronJob,
                                       migration Job, PostgreSQL for kind
 .github/workflows/monthly-cycle.yml   scheduled production run
@@ -219,6 +220,21 @@ CI runs the same `scripts/kind.sh all` on a throwaway cluster for every pull req
 aws login --remote         # short-lived credentials for the command line
 scripts/aws.sh apply       # plan, review, apply
 scripts/aws.sh github      # hand the role to the release workflow
+```
+
+### Practice sessions on EKS and RDS
+
+`infra/cluster` is billed by the hour (about $0.20), so it exists only while it is used: `scripts/aws.sh up` creates it after a reviewed plan, deploys the chart and runs the checks; `scripts/aws.sh down` deletes it and then lists anything in the region that could still cost money (clusters, databases, machines, load balancers, disks, NAT gateways, IP addresses). It has its own Terraform state, so a session never touches the permanent layer.
+
+- **Network:** a VPC with two public subnets for the nodes (they reach ECR and GitHub without a NAT gateway) and two private subnets for the database, which has no route to the internet.
+- **EKS:** the newest Kubernetes version EKS offers, standard support only, two `t3.small` nodes (eligible on the Free account plan) that pull from ECR, and Metrics Server as an EKS add-on for autoscaling. The person who runs Terraform is the cluster's administrator.
+- **RDS PostgreSQL 18:** encrypted, private, reachable only from the cluster's security group, TLS required. AWS generates the password and keeps it in Secrets Manager, so it never appears in Terraform's state; `scripts/aws.sh` passes it to the cluster as a Kubernetes Secret, through memory only.
+- **The chart** runs with the release's images from ECR and `postgres.enabled: false`. The API is reached with `kubectl port-forward`, so there is no load balancer to pay for or to forget; the migration Job builds the schema on RDS.
+
+```bash
+scripts/aws.sh up          # about 15 minutes; asks before creating anything
+scripts/aws.sh status      # is a session running?
+scripts/aws.sh down        # asks, deletes, then checks that nothing billable is left
 ```
 
 ## Docker
