@@ -8,6 +8,7 @@ import joblib, polars as pl, pyarrow.dataset as ds, pyarrow.parquet as pq, yaml
 import sklearn
 from features import to_matrix
 import routes
+import zones
 
 FEAT, OUT = Path("data/features"), Path("data/output")
 RUNS, MODELS = Path("data/runs"), Path("models")
@@ -27,7 +28,19 @@ def load_bundle(version):
                            f"running {sklearn.__version__}: retrain it or pin the version")
     if (d / "routes.parquet").exists():               # derived features ship with the bundle
         spec["route_table"] = pl.read_parquet(d / "routes.parquet")
+    if (d / zones.FILE).exists():                     # the bundle's own copy: never the code's current CSV
+        spec["zone_table"] = zones.table(d / zones.FILE)
     return joblib.load(d / "model.joblib"), spec
+
+
+def add_derived(df, spec):
+    """Derived features from the bundle's own lookup tables. One code path for training,
+    batch scoring and online serving, so the three cannot disagree."""
+    if spec.get("route_table") is not None:
+        df = routes.add(df, spec["route_table"])
+    if spec.get("zone_table") is not None:
+        df = zones.add(df, spec["zone_table"])
+    return df
 
 
 def score_partition(ym, model, spec, version, run_id):
@@ -52,8 +65,7 @@ def score_partition(ym, model, spec, version, run_id):
         for rb in dataset.to_batches(columns=["row_id", *spec["features"]],
                                      batch_size=BATCH):
             df = pl.from_arrow(rb)
-            if spec.get("route_table") is not None:
-                df = routes.add(df, spec["route_table"])
+            df = add_derived(df, spec)
             cols = spec["features"] + spec.get("derived", [])
             pred = model.predict(to_matrix(df, cols, spec["dtype"]))
             table = df.select("row_id").with_columns(

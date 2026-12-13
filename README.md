@@ -8,7 +8,7 @@ A production-style **batch ML inference pipeline** on NYC Yellow Taxi data. Ever
 
 **Assumptions**
 
-- The destination zone (`DOLocationID`) is treated as known at pickup, as it is for app and dispatch bookings; for a street hail it is not. The route-median feature, and its gain, depend on this.
+- The destination zone (`DOLocationID`) is treated as known at pickup, as it is for app and dispatch bookings; for a street hail it is not. The route-median and zone-distance features, and their gains, depend on this.
 - Trips shorter than 1 or longer than 120 minutes are dropped as broken records before scoring and evaluation. That filter uses the dropoff time, so a live system would score every trip and apply it only when measuring error.
 
 ## Architecture
@@ -43,6 +43,7 @@ flowchart TD
 | State = last successful cycle | A failed month is retried automatically |
 | Code on `main`, state on a `state` branch | Ephemeral runners stay stateless; only `main` writes production state |
 | Route medians built from the training window and shipped in the bundle | No leakage from the scored month; training and scoring use the same lookup table |
+| Zone centres (TLC shapefile) copied into every bundle; one `add_derived` for training, batch and online | A later change to the centres never changes an existing model's inputs; no train/serve skew |
 | Train with absolute-error loss | The gate judges MAE; squared error learns the mean of a right-skewed target |
 
 ## Results (MAE in minutes)
@@ -93,7 +94,8 @@ Pickup and dropoff zones were separate ID columns, so the trees had to assemble 
 | 3-month window | Backtest Sep-Nov 2024: beat single-month challengers 3/3 (+1.6% avg) | Missed the Jan 2025 seasonal break (bias +2.8) |
 | 12-month window + `pickup_month` | Backtest Jan 2025: +11.5%, bias +2.57 → +0.46. Production Feb 2025: +7.8% | Champion Feb 2025 – Oct 2026 |
 | + absolute-error loss | Backtests: −0.2%, +0.3%, +1.0% | Below the gate on its own |
-| + route median (training-window lookup) | Backtests: +31.8%, +32.0%, +37.2%; MAE 6.88 → 4.32 | **Current design** (`v0.11.0`) |
+| + route median (training-window lookup) | Backtests: +31.8%, +32.0%, +37.2%; MAE 6.88 → 4.32 | Shipped in `v0.11.0` |
+| + zone-centre distance | Backtests over the route model: +1.9%, +1.9%, +2.1% (Aug–Oct 2026); rare-route MAE about −29% | **Current design** (`v0.15.0`) |
 
 Each change was backtested offline first, shipped through a release, and confirmed in production by the promotion gate.
 
@@ -110,16 +112,19 @@ src/bsl/
   compare.py    champion vs challenger, atomic promotion
   cycle.py      sensor, full monthly cycle, backfill
   routes.py     route-median lookup (derived feature shipped in the bundle)
+  zones.py      zone-centre distance (derived feature; centres shipped in the bundle)
   history.py    production history table from cycle logs and drift reports
   slices.py     error by missing values and vendor (diagnosis)
   backtest_loss.py  loss and route-feature backtest (diagnosis)
+  backtest_distance.py  zone-distance backtest
+scripts/zone_centroids.py            zone centres from the TLC shapefile (run once)
 scripts/run_cycle.sh                  local cron alternative (lock, logging)
 .github/workflows/monthly-cycle.yml   scheduled production run
 .github/workflows/ci.yml              tests on every PR
 .github/workflows/release-image.yml   publish Docker image on release tags
 .github/workflows/cycle-alert.yml     open an issue when a production cycle fails
 Dockerfile                            container image (uv, non-root)
-tests/                                33 tests, incl. an end-to-end cycle
+tests/                                56 tests, incl. an end-to-end cycle and online/batch parity
 ```
 
 ## Run locally
@@ -185,7 +190,6 @@ Gitflow: `feature/*` into `develop`, `release/*` into `main` with a tag, back-me
 
 ## Roadmap
 
-- Zone-centroid distance, next to the route median
 - Object storage (S3/R2) instead of the state branch and artifacts
 - Linting (ruff) in CI
 - Drift reference: previous month or same month last year, instead of the champion's training month
