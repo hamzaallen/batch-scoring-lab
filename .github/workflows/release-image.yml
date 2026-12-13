@@ -34,8 +34,9 @@ jobs:
       - name: Build and push
         run: |
           IMAGE=ghcr.io/${{ github.repository }}
-          docker build -t $IMAGE:${{ github.ref_name }} -t $IMAGE:latest .
-          docker build --target serve -t $IMAGE:serve-${{ github.ref_name }} -t $IMAGE:serve .
+          # plain single-platform images: no attestation manifests stored next to each release
+          docker build --provenance=false -t $IMAGE:${{ github.ref_name }} -t $IMAGE:latest .
+          docker build --provenance=false --target serve -t $IMAGE:serve-${{ github.ref_name }} -t $IMAGE:serve .
           docker push --all-tags $IMAGE
       - name: Sign in to AWS without stored keys (OIDC)
         if: env.AWS_ROLE_ARN != ''
