@@ -23,7 +23,7 @@ services:
     environment:
       BSL_WORKERS: "4"
       BSL_RELOAD_SECONDS: "60"
-      BSL_LOG_SAMPLE: "0.1"
+      BSL_LOG_SAMPLE: "${BSL_LOG_SAMPLE:-0.1}"   # BSL_LOG_SAMPLE=1 logs every trip
     volumes:
       - models:/app/models:ro         # the service never writes models
       - live:/app/data/live           # sampled request log
@@ -43,6 +43,7 @@ services:
     entrypoint: ["uv", "run", "--no-sync", "python", "-u", "src/bsl/live_drift.py"]
     volumes:
       - live:/app/data/live
+      - models:/app/models:ro         # training profiles
     profiles: ["jobs"]
 
 volumes:

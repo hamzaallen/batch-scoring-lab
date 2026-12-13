@@ -156,7 +156,7 @@ curl localhost:8000/health
 uv run python scripts/loadtest.py  # p50/p95/p99 and throughput against a 50 ms p95 budget
 ```
 
-Every response is fast because monitoring is off the request path: a sample of trips (10% by default) is queued and written to daily Parquet files by a background thread, and `docker compose run --rm drift` compares the last 7 days of live traffic with the 7 before using the batch PSI code.
+Every response is fast because monitoring is off the request path: a sample of trips (10% by default) is queued and written to daily Parquet files by a background thread, and `docker compose run --rm drift` compares the last 7 days of live traffic with the training profile saved in the model bundle (frequency tables and prediction bins, a few KB) and with the 7 days before, using the batch PSI code.
 
 Measured with the production model on 12 cores: p95 10 ms for a single caller; about 145 trips/s per worker (one OpenMP thread per prediction: 3.4x over the default under concurrency); about 14,700 trips/s through `/predict/batch`.
 
