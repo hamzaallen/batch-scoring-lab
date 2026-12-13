@@ -3,24 +3,32 @@ Known at booking (the destination zone is part of the request), static reference
 src/bsl/zone_centroids.csv, made by scripts/zone_centroids.py from the TLC zone shapefile."""
 from pathlib import Path
 
+import numpy as np
 import polars as pl
 
-CENTROIDS = Path(__file__).with_name("zone_centroids.csv")
+FILE = "zone_centroids.csv"                 # also the name of the copy shipped in each bundle
+CENTROIDS = Path(__file__).with_name(FILE)
 COLUMN = "zone_distance_km"
 
 
-def table():
-    return pl.read_csv(CENTROIDS, schema={"LocationID": pl.Int32, "x_km": pl.Float64, "y_km": pl.Float64})
+def table(path=CENTROIDS):
+    return pl.read_csv(path, schema={"LocationID": pl.Int32, "x_km": pl.Float64, "y_km": pl.Float64})
 
 
 def add(df, centres=None):
-    """Attach zone_distance_km; a zone with no centre (264, 265, ...) gives null. Row order kept."""
+    """Attach zone_distance_km; a zone with no centre (264, 265, ...) gives null. Row order kept.
+    An array lookup by zone ID, not two joins: far cheaper per online request."""
     t = table() if centres is None else centres
-    ends = []
-    for col, p in (("PULocationID", "_p"), ("DOLocationID", "_d")):
-        ends.append(t.select(pl.col("LocationID").cast(df.schema[col]).alias(col),
-                             pl.col("x_km").alias(f"{p}x"), pl.col("y_km").alias(f"{p}y")))
-    out = (df.join(ends[0], on="PULocationID", how="left", maintain_order="left")
-             .join(ends[1], on="DOLocationID", how="left", maintain_order="left"))
-    dist = ((pl.col("_px") - pl.col("_dx")) ** 2 + (pl.col("_py") - pl.col("_dy")) ** 2).sqrt()
-    return out.with_columns(dist.cast(pl.Float32).alias(COLUMN)).drop("_px", "_py", "_dx", "_dy")
+    pu, do = _ids(df["PULocationID"]), _ids(df["DOLocationID"])
+    ids = t["LocationID"].to_numpy()
+    size = int(max(ids.max(), pu.max(initial=0), do.max(initial=0))) + 1
+    x, y = np.full(size, np.nan), np.full(size, np.nan)                  # NaN: zone with no centre
+    x[ids], y[ids] = t["x_km"].to_numpy(), t["y_km"].to_numpy()
+    dist = np.hypot(x[pu] - x[do], y[pu] - y[do]).astype(np.float32)
+    return df.with_columns(pl.Series(COLUMN, dist, nan_to_null=True))
+
+
+def _ids(s):
+    """Zone IDs as array indices; a missing ID becomes 0, which has no centre."""
+    s = s.fill_null(0) if s.null_count() else s                         # skip the copy when nothing is null
+    return np.clip(s.to_numpy().astype(np.int64), 0, None)

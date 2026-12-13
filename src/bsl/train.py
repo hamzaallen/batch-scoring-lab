@@ -9,22 +9,22 @@ from sklearn.metrics import mean_absolute_error
 from features import CAT, NUM, TARGET, to_matrix   # single source of truth
 import reference
 import routes
+import zones
+from score import add_derived
 
 FEAT = Path("data/features")
 MODELS = Path("models")
 FEATURES = CAT + NUM                    # column order is part of the contract
-DERIVED = [routes.COLUMN]               # joined from the bundle's routes.parquet
 SAMPLE, SEED = 500_000, 42
 
 
-def load(ym, n=None, table=None):
+def load(ym, n=None, tables=None, derived=()):
     df = pl.read_parquet(FEAT / f"ym={ym}" / "part-0.parquet",
                          columns=FEATURES + [TARGET])
     if n and df.height > n:
         df = df.sample(n, seed=SEED)
-    if table is not None:
-        df = routes.add(df, table)
-    X = to_matrix(df, FEATURES + DERIVED if table is not None else FEATURES)   # nulls -> NaN
+    df = add_derived(df, tables or {})                       # same code path as batch and online scoring
+    X = to_matrix(df, FEATURES + list(derived))              # nulls -> NaN
     return X, df[TARGET].to_numpy()
 
 
@@ -46,10 +46,13 @@ def train(train_ym, valid_ym, version):
     if table[routes.COLUMN].drop_nulls().n_unique() < 2:   # too little data (tests, tiny windows)
         print("route table too small: training without the route feature")
         table = None
-    parts = [load(m, SAMPLE // len(months), table) for m in months]
+    centres = zones.table()                          # static reference data; a copy ships in the bundle
+    tables = {"route_table": table, "zone_table": centres}
+    derived = ([routes.COLUMN] if table is not None else []) + [zones.COLUMN]
+    parts = [load(m, SAMPLE // len(months), tables, derived) for m in months]
     X_tr = np.vstack([p[0] for p in parts])
     y_tr = np.concatenate([p[1] for p in parts])
-    X_va, y_va = load(valid_ym, SAMPLE, table)
+    X_va, y_va = load(valid_ym, SAMPLE, tables, derived)
 
     model = HistGradientBoostingRegressor(loss="absolute_error", max_iter=200, random_state=SEED)
     model.fit(X_tr, y_tr)                    # handles NaN natively
@@ -66,7 +69,8 @@ def train(train_ym, valid_ym, version):
     joblib.dump(model, tmp / "model.joblib")
     if table is not None:
         table.write_parquet(tmp / "routes.parquet")
-    spec = {"features": FEATURES, "derived": DERIVED if table is not None else [], "dtype": "float32", "target": TARGET,
+    centres.write_csv(tmp / zones.FILE)
+    spec = {"features": FEATURES, "derived": derived, "dtype": "float32", "target": TARGET,
             "filters": {TARGET: [1, 120]}}
     (tmp / "feature_spec.yaml").write_text(yaml.safe_dump(spec, sort_keys=False))
     (tmp / reference.FILE).write_text(json.dumps(profile))
@@ -74,7 +78,7 @@ def train(train_ym, valid_ym, version):
         "version": version,
         "created_at": datetime.now(timezone.utc).isoformat(),
         "train_partition": months[-1], "train_partitions": months, "valid_partition": valid_ym,
-        "train_rows": len(y_tr), "loss": "absolute_error", "routes": 0 if table is None else table.height,
+        "train_rows": len(y_tr), "loss": "absolute_error", "routes": 0 if table is None else table.height, "zone_centroids": centres.height,
         "metrics": {"valid_mae": round(mae, 3),
                     "baseline_mae": round(mae_base, 3)},
         "git_commit": git_commit(),
