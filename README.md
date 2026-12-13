@@ -127,6 +127,8 @@ src/bsl/
 scripts/zone_centroids.py            zone centres from the TLC shapefile (run once)
 scripts/run_cycle.sh                  local cron alternative (lock, logging)
 scripts/kind.sh                       local Kubernetes: cluster, images, chart, checks
+scripts/aws.sh                        AWS foundations with Terraform: plan, apply, outputs, destroy
+infra/                                Terraform: state bucket (bootstrap); models bucket, ECR, GitHub role (base)
 deploy/chart/                         Helm chart: API + model-sync sidecar, autoscaling, cycle CronJob
 .github/workflows/monthly-cycle.yml   scheduled production run
 .github/workflows/ci.yml              tests on every PR
@@ -186,6 +188,16 @@ scripts/kind.sh down
 ```
 
 CI runs the same `scripts/kind.sh all` on a throwaway cluster for every pull request.
+
+## AWS foundations
+
+`infra/` describes the AWS side in Terraform (region `eu-west-1`): a private, versioned S3 bucket for model bundles, an ECR registry with immutable release tags, basic vulnerability scanning and a cap on stored images, and an IAM role for GitHub Actions. Each release pushes both images to ECR as well as GHCR. The workflow signs in through OIDC: GitHub signs a short-lived token for the job, AWS checks that it comes from this repository and a release tag, and grants one hour of push rights to that one registry. No AWS keys are stored anywhere. Terraform keeps its state in S3 with native locking; `scripts/aws.sh` applies a saved plan only after a typed yes and masks the account number in its output.
+
+```bash
+aws login --remote         # short-lived credentials for the command line
+scripts/aws.sh apply       # plan, review, apply
+scripts/aws.sh github      # hand the role to the release workflow
+```
 
 ## Docker
 
