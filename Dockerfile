@@ -19,7 +19,7 @@ COPY src ./src
 
 # 3) run as a normal user with the same uid as you, so mounted folders stay writable
 RUN useradd --uid 1000 --create-home app \
- && mkdir -p data models && chown app data models
+ && mkdir -p data/live models && chown app data data/live models
 USER app
 
 # Online service:  docker build --target serve .

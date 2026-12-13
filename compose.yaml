@@ -23,8 +23,10 @@ services:
     environment:
       BSL_WORKERS: "4"
       BSL_RELOAD_SECONDS: "60"
+      BSL_LOG_SAMPLE: "0.1"
     volumes:
       - models:/app/models:ro         # the service never writes models
+      - live:/app/data/live           # sampled request log
     depends_on:
       sync: {condition: service_healthy}
     healthcheck:
@@ -35,5 +37,14 @@ services:
       start_period: 30s
     restart: unless-stopped
 
+  drift:                              # on demand: docker compose run --rm drift [days]
+    image: ghcr.io/hamzaallen/batch-scoring-lab:serve
+    build: {context: ., target: serve}
+    entrypoint: ["uv", "run", "--no-sync", "python", "-u", "src/bsl/live_drift.py"]
+    volumes:
+      - live:/app/data/live
+    profiles: ["jobs"]
+
 volumes:
   models:
+  live:
