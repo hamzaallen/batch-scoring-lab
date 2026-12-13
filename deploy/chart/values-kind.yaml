@@ -1,0 +1,13 @@
+# On a laptop (kind): images built locally and loaded into the node, the API on localhost:8080.
+image:
+  repository: bsl
+  tag: local                        # bsl:local (cycle) and bsl:serve-local (API)
+  pullPolicy: Never                 # loaded by `kind load docker-image`, never pulled
+
+serve:
+  service:
+    type: NodePort
+    nodePort: 30080                 # deploy/kind.yaml maps it to http://localhost:8080
+
+cycle:
+  suspend: true                     # run it by hand: kubectl -n bsl create job --from=cronjob/bsl-cycle <name>

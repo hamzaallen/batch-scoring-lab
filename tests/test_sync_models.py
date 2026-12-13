@@ -47,3 +47,10 @@ def test_sync_copies_new_bundles_and_moves_the_pointer_last(tmp_path, monkeypatc
     assert added == ["v2"] and changed == "v2"
     assert (tmp_path / "models/CHAMPION").read_text() == "v2\n"
     assert (tmp_path / "models/v1/meta.json").read_text() == "local"
+
+
+def test_api_requests_use_a_token_only_when_given(monkeypatch):
+    monkeypatch.delenv("GITHUB_TOKEN", raising=False)
+    assert S.api_request("https://api.github.com/x").get_header("Authorization") is None
+    monkeypatch.setenv("GITHUB_TOKEN", "t0ken")
+    assert S.api_request("https://api.github.com/x").get_header("Authorization") == "Bearer t0ken"

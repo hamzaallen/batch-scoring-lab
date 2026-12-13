@@ -126,12 +126,14 @@ src/bsl/
   backtest_derived.py   time-band, zone-median and holiday backtest
 scripts/zone_centroids.py            zone centres from the TLC shapefile (run once)
 scripts/run_cycle.sh                  local cron alternative (lock, logging)
+scripts/kind.sh                       local Kubernetes: cluster, images, chart, checks
+deploy/chart/                         Helm chart: API + model-sync sidecar, autoscaling, cycle CronJob
 .github/workflows/monthly-cycle.yml   scheduled production run
 .github/workflows/ci.yml              tests on every PR
 .github/workflows/release-image.yml   publish Docker image on release tags
 .github/workflows/cycle-alert.yml     open an issue when a production cycle fails
 Dockerfile                            container image (uv, non-root)
-tests/                                61 tests, incl. an end-to-end cycle and online/batch parity
+tests/                                64 tests, incl. an end-to-end cycle and online/batch parity
 ```
 
 ## Run locally
@@ -171,6 +173,19 @@ uv run python scripts/loadtest.py  # p50/p95/p99 and throughput against a 50 ms 
 Every response is fast because monitoring is off the request path: a sample of trips (10% by default) is queued and written to daily Parquet files by a background thread, and `docker compose run --rm drift` compares the last 7 days of live traffic with the training profile saved in the model bundle (frequency tables and prediction bins, a few KB) and with the 7 days before, using the batch PSI code.
 
 Measured with the production model on 12 cores: p95 10 ms for a single caller; about 145 trips/s per worker (one OpenMP thread per prediction: 3.4x over the default under concurrency); about 14,700 trips/s through `/predict/batch`.
+
+## Kubernetes
+
+`deploy/chart` runs the same system on Kubernetes. Each API pod has two containers sharing a `models/` folder: the model sync as a native sidecar, which starts first, and the API, which starts only once a champion is there. Two pods at least, more under CPU load (HorizontalPodAutoscaler), rolling updates that never drop below the wanted number of ready pods, and health checks that take a pod out of traffic before it is restarted. Containers run as a normal user on a read-only filesystem. The monthly cycle is a CronJob that copies the production state into its pod and runs the batch image; nothing is pushed back, so production stays on GitHub Actions.
+
+```bash
+scripts/kind.sh all    # local cluster (kind), images, chart, then the checks:
+                       # health, a booking, a deleted pod replaced, a rollout under traffic, one cycle
+                       # booking page: http://localhost:8080
+scripts/kind.sh down
+```
+
+CI runs the same `scripts/kind.sh all` on a throwaway cluster for every pull request.
 
 ## Docker
 

@@ -1,0 +1,11 @@
+batch-scoring-lab {{ .Chart.AppVersion }} is installed in namespace {{ .Release.Namespace }}.
+
+  API pods:      kubectl -n {{ .Release.Namespace }} get pods -l app.kubernetes.io/component=serve
+  API logs:      kubectl -n {{ .Release.Namespace }} logs deploy/{{ .Release.Name }}-serve -c serve
+  Autoscaling:   kubectl -n {{ .Release.Namespace }} get hpa
+  Run the cycle: kubectl -n {{ .Release.Namespace }} create job --from=cronjob/{{ .Release.Name }}-cycle cycle-now
+{{- if eq .Values.serve.service.type "NodePort" }}
+  Booking page:  http://localhost:8080 (kind)
+{{- else }}
+  Booking page:  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ .Release.Name }}-serve 8000:{{ .Values.serve.service.port }}, then http://localhost:8000
+{{- end }}

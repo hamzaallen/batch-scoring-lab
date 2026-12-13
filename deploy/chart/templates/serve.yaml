@@ -1,0 +1,161 @@
+# The online API. Each pod has two containers sharing a models/ folder:
+#   sync  - native sidecar: copies new bundles from the state branch (compose's `sync` service)
+#   serve - FastAPI; starts only once sync has a champion, hot-reloads when the pointer moves
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}-serve
+  labels:
+    {{- include "bsl.labels" . | nindent 4 }}
+    app.kubernetes.io/component: serve
+spec:
+  {{- if not .Values.serve.autoscaling.enabled }}
+  replicas: {{ .Values.serve.replicas }}
+  {{- end }}
+  revisionHistoryLimit: 3
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0             # a new pod must be ready before an old one goes
+  selector:
+    matchLabels:
+      {{- include "bsl.selector" . | nindent 6 }}
+      app.kubernetes.io/component: serve
+  template:
+    metadata:
+      labels:
+        {{- include "bsl.labels" . | nindent 8 }}
+        app.kubernetes.io/component: serve
+      {{- with .Values.serve.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      securityContext:
+        {{- include "bsl.podSecurity" . | nindent 8 }}
+      terminationGracePeriodSeconds: 30
+      initContainers:
+        - name: sync
+          image: {{ include "bsl.serveImage" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          restartPolicy: Always       # a sidecar: starts first, then runs beside serve
+          command: ["uv", "run", "--no-sync", "python", "-u", "src/bsl/sync_models.py"]
+          env:
+            {{- include "bsl.uvEnv" . | nindent 12 }}
+            {{- include "bsl.githubToken" . | nindent 12 }}
+            - name: BSL_SYNC_SECONDS
+              value: {{ .Values.serve.syncSeconds | quote }}
+          startupProbe:               # serve starts only once a champion has been copied
+            exec:
+              command: ["test", "-f", "/app/models/CHAMPION"]
+            periodSeconds: 3
+            failureThreshold: 100
+          securityContext:
+            {{- include "bsl.containerSecurity" . | nindent 12 }}
+          resources:
+            {{- toYaml .Values.serve.syncResources | nindent 12 }}
+          volumeMounts:
+            - {name: models, mountPath: /app/models}
+            - {name: tmp, mountPath: /tmp}
+      containers:
+        - name: serve
+          image: {{ include "bsl.serveImage" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          env:
+            {{- include "bsl.uvEnv" . | nindent 12 }}
+            - name: BSL_WORKERS
+              value: {{ .Values.serve.workers | quote }}
+            - name: BSL_RELOAD_SECONDS
+              value: {{ .Values.serve.reloadSeconds | quote }}
+            - name: BSL_LOG_SAMPLE
+              value: {{ .Values.serve.logSample | quote }}
+          ports:
+            - {name: http, containerPort: 8000}
+          startupProbe:               # loading the champion takes a few seconds
+            httpGet: {path: /health, port: http}
+            periodSeconds: 2
+            failureThreshold: 60
+          readinessProbe:             # not ready: taken out of the Service, gets no traffic
+            httpGet: {path: /health, port: http}
+            periodSeconds: 5
+            failureThreshold: 2
+          livenessProbe:              # stuck: restarted
+            httpGet: {path: /health, port: http}
+            periodSeconds: 15
+            timeoutSeconds: 3
+            failureThreshold: 4
+          lifecycle:
+            preStop:                  # keep serving while the Service stops sending traffic here
+              exec:
+                command: ["sleep", "5"]
+          securityContext:
+            {{- include "bsl.containerSecurity" . | nindent 12 }}
+          resources:
+            {{- toYaml .Values.serve.resources | nindent 12 }}
+          volumeMounts:
+            - {name: models, mountPath: /app/models, readOnly: true}   # the API never writes models
+            - {name: live, mountPath: /app/data/live}                    # sampled request log
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - {name: models, emptyDir: {}}
+        - {name: live, emptyDir: {}}
+        - {name: tmp, emptyDir: {}}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Release.Name }}-serve
+  labels:
+    {{- include "bsl.labels" . | nindent 4 }}
+    app.kubernetes.io/component: serve
+spec:
+  type: {{ .Values.serve.service.type }}
+  selector:
+    {{- include "bsl.selector" . | nindent 4 }}
+    app.kubernetes.io/component: serve
+  ports:
+    - name: http
+      port: {{ .Values.serve.service.port }}
+      targetPort: http
+      {{- if and (eq .Values.serve.service.type "NodePort") .Values.serve.service.nodePort }}
+      nodePort: {{ .Values.serve.service.nodePort }}
+      {{- end }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget             # node maintenance may never take the last API pod
+metadata:
+  name: {{ .Release.Name }}-serve
+  labels:
+    {{- include "bsl.labels" . | nindent 4 }}
+    app.kubernetes.io/component: serve
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      {{- include "bsl.selector" . | nindent 6 }}
+      app.kubernetes.io/component: serve
+{{- if .Values.serve.autoscaling.enabled }}
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler         # needs metrics-server (scripts/kind.sh up installs it)
+metadata:
+  name: {{ .Release.Name }}-serve
+  labels:
+    {{- include "bsl.labels" . | nindent 4 }}
+    app.kubernetes.io/component: serve
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: {{ .Release.Name }}-serve
+  minReplicas: {{ .Values.serve.autoscaling.minReplicas }}
+  maxReplicas: {{ .Values.serve.autoscaling.maxReplicas }}
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: {{ .Values.serve.autoscaling.cpuPercent }}
+{{- end }}

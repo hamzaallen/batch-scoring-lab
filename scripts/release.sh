@@ -13,6 +13,7 @@ git fetch -q --tags
 git checkout develop && git pull
 git checkout -b "release/$v"
 sed -i "s/^version = \".*\"/version = \"$v\"/" pyproject.toml
+sed -i -E "s/^version: [^ ]+/version: $v/; s/^appVersion: \"[^\"]*\"/appVersion: \"$v\"/" deploy/chart/Chart.yaml
 uv lock -q                                          # the lock file records the project version
 git commit -am "Release $v"
 git push -u origin "release/$v"
