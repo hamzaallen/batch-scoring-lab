@@ -19,8 +19,8 @@ variable "github_sub_prefix" {
   }
 }
 
-variable "images_kept" {
-  description = "Newest images kept in ECR; two per release (cycle and API)"
+variable "releases_kept" {
+  description = "Releases whose images stay in ECR (each release: one cycle image, one API image)"
   type        = number
-  default     = 6
+  default     = 3
 }

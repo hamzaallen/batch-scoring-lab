@@ -70,19 +70,46 @@ resource "aws_ecr_repository" "app" {
   }
 }
 
+# One rule per image family, matched by tag: a count over "any" would also count index and
+# attestation manifests, which are not releases.
 resource "aws_ecr_lifecycle_policy" "app" {
   repository = aws_ecr_repository.app.name
   policy = jsonencode({
-    rules = [{
-      rulePriority = 1
-      description  = "keep the newest ${var.images_kept} images; storage is what costs"
-      selection = {
-        tagStatus   = "any"
-        countType   = "imageCountMoreThan"
-        countNumber = var.images_kept
-      }
-      action = { type = "expire" }
-    }]
+    rules = [
+      {
+        rulePriority = 1
+        description  = "keep the newest ${var.releases_kept} cycle images (v*)"
+        selection = {
+          tagStatus      = "tagged"
+          tagPatternList = ["v*"]
+          countType      = "imageCountMoreThan"
+          countNumber    = var.releases_kept
+        }
+        action = { type = "expire" }
+      },
+      {
+        rulePriority = 2
+        description  = "keep the newest ${var.releases_kept} API images (serve-v*)"
+        selection = {
+          tagStatus      = "tagged"
+          tagPatternList = ["serve-v*"]
+          countType      = "imageCountMoreThan"
+          countNumber    = var.releases_kept
+        }
+        action = { type = "expire" }
+      },
+      {
+        rulePriority = 3
+        description  = "remove untagged leftovers after a day (never those still referenced by a tagged image)"
+        selection = {
+          tagStatus   = "untagged"
+          countType   = "sinceImagePushed"
+          countUnit   = "days"
+          countNumber = 1
+        }
+        action = { type = "expire" }
+      },
+    ]
   })
 }
 
