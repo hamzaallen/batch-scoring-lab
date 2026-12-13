@@ -27,7 +27,9 @@ def load_bundle(version):
         raise RuntimeError(f"{version} was trained with scikit-learn {trained}, "
                            f"running {sklearn.__version__}: retrain it or pin the version")
     if (d / "routes.parquet").exists():               # derived features ship with the bundle
-        spec["route_table"] = pl.read_parquet(d / "routes.parquet")
+        spec["route_table"] = routes.keyed(pl.read_parquet(d / "routes.parquet"))   # key once, not per request
+    if (d / routes.BAND_FILE).exists():
+        spec["route_band_table"] = routes.keyed(pl.read_parquet(d / routes.BAND_FILE))
     if (d / zones.FILE).exists():                     # the bundle's own copy: never the code's current CSV
         spec["zone_table"] = zones.table(d / zones.FILE)
     return joblib.load(d / "model.joblib"), spec
@@ -40,6 +42,8 @@ def add_derived(df, spec):
         df = routes.add(df, spec["route_table"])
     if spec.get("zone_table") is not None:
         df = zones.add(df, spec["zone_table"])
+    if spec.get("route_band_table") is not None:
+        df = routes.add_band(df, spec["route_band_table"])
     return df
 
 
