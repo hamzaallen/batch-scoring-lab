@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>NYC taxi trip time</title>
+<style>
+  :root { color-scheme: light dark; --fg: #1b1b1b; --muted: #666; --bg: #f6f6f4; --panel: #fff; --line: #ddd; --accent: #2f6fde; --bad: #c0392b; }
+  @media (prefers-color-scheme: dark) { :root { --fg: #eee; --muted: #aaa; --bg: #141414; --panel: #1e1e1e; --line: #333; --accent: #7aa7ff; --bad: #ff7b6b; } }
+  body { margin: 0; font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--fg); }
+  main { max-width: 560px; margin: 0 auto; padding: 28px 16px 48px; }
+  h1 { font-size: 1.5rem; margin: 0 0 4px; }
+  .sub { color: var(--muted); margin: 0 0 20px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 16px; }
+  label { display: block; font-size: .9rem; color: var(--muted); margin: 12px 0 4px; }
+  label:first-child { margin-top: 0; }
+  input, button { font: inherit; width: 100%; box-sizing: border-box; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); }
+  .row { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 12px; }
+  @media (max-width: 420px) { .row { grid-template-columns: 1fr; gap: 0; } }
+  button { margin-top: 16px; background: var(--accent); color: #fff; border: 0; cursor: pointer; font-weight: 600; }
+  button:disabled { opacity: .6; cursor: default; }
+  #result { margin-top: 16px; }
+  .big { font-size: 2.4rem; font-weight: 600; margin: 0; font-variant-numeric: tabular-nums; }
+  .muted { color: var(--muted); font-size: .9rem; margin: 4px 0 0; }
+  ul { margin: 12px 0 0; padding-left: 18px; color: var(--muted); font-size: .9rem; }
+  .error { color: var(--bad); margin: 0; }
+  footer { color: var(--muted); font-size: .85rem; margin-top: 24px; }
+  a { color: var(--accent); }
+</style>
+</head>
+<body>
+<main>
+  <h1>How long will the ride take?</h1>
+  <p class="sub">NYC yellow taxi, estimated at booking from what a booking knows: where from, where to, when, and how many.</p>
+  <form id="book" class="card">
+    <label for="pickup">Pickup</label>
+    <input id="pickup" list="zones" placeholder="Start typing, e.g. JFK Airport" autocomplete="off" required>
+    <label for="dropoff">Destination</label>
+    <input id="dropoff" list="zones" placeholder="e.g. Times Sq/Theatre District" autocomplete="off" required>
+    <datalist id="zones"></datalist>
+    <div class="row">
+      <div><label for="when">Pickup time (New York)</label><input id="when" type="datetime-local" required></div>
+      <div><label for="pax">Passengers</label><input id="pax" type="number" min="1" max="6" value="1" required></div>
+    </div>
+    <button id="go" type="submit">Estimate trip time</button>
+  </form>
+  <section id="result" class="card" hidden aria-live="polite"></section>
+  <footer>Estimates come from the <a href="/docs">prediction API</a>. <span id="model"></span></footer>
+</main>
+<script>
+const ids = new Map();
+const name = (z) => z.zone + ', ' + z.borough;
+
+fetch('/zones').then((r) => r.json()).then((zones) => {
+  const list = document.getElementById('zones');
+  zones.sort((a, b) => name(a).localeCompare(name(b)));
+  for (const z of zones) {
+    ids.set(name(z), z.id);
+    const o = document.createElement('option');
+    o.value = name(z);
+    list.appendChild(o);
+  }
+});
+fetch('/health').then((r) => r.json()).then((h) => {
+  document.getElementById('model').textContent = 'Model in service: ' + h.model_version + '.';
+});
+
+// Default pickup time: now, in New York, as the local time the API expects.
+const parts = Object.fromEntries(new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', year: 'numeric',
+  month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+  .formatToParts(new Date()).map((p) => [p.type, p.value]));
+document.getElementById('when').value = `${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}`;
+
+function line(tag, text, cls) {
+  const e = document.createElement(tag);
+  e.textContent = text;
+  if (cls) e.className = cls;
+  return e;
+}
+function show(nodes) {
+  const box = document.getElementById('result');
+  box.replaceChildren(...nodes);
+  box.hidden = false;
+}
+
+document.getElementById('book').addEventListener('submit', async (ev) => {
+  ev.preventDefault();
+  const from = ids.get(document.getElementById('pickup').value);
+  const to = ids.get(document.getElementById('dropoff').value);
+  if (!from || !to) { show([line('p', 'Choose both zones from the list.', 'error')]); return; }
+  const when = document.getElementById('when').value;
+  const button = document.getElementById('go');
+  button.disabled = true;
+  try {
+    const r = await fetch('/predict', { method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ pickup_datetime: when, pickup_zone: from, dropoff_zone: to,
+                             passenger_count: Number(document.getElementById('pax').value) }) });
+    if (!r.ok) throw new Error('The API answered ' + r.status + '.');
+    const d = await r.json();
+    const arrive = new Date(when + ':00Z');                  // clock arithmetic only, no time zone
+    arrive.setUTCMinutes(arrive.getUTCMinutes() + Math.round(d.duration_min));
+    const why = line('ul', '');
+    if (d.route_median_min != null) why.appendChild(line('li', `This route usually takes ${Math.round(d.route_median_min)} min.`));
+    if (d.route_band_median_min != null) why.appendChild(line('li', `At this time of day and week, ${Math.round(d.route_band_median_min)} min.`));
+    if (d.route_median_min == null && d.zone_distance_km != null)              // a model with route features, a rare route
+      why.appendChild(line('li', 'A rare route: the estimate leans on distance and time of day.'));
+    if (d.zone_distance_km != null) why.appendChild(line('li', `${d.zone_distance_km.toFixed(1)} km between the zone centres.`));
+    show([line('p', `${Math.round(d.duration_min)} min`, 'big'),
+          line('p', `Arriving around ${arrive.toISOString().slice(11, 16)}, New York time.`, 'muted'),
+          ...(why.children.length ? [why] : []),
+          line('p', `Model ${d.model_version}, answered in ${r.headers.get('x-process-time-ms')} ms on the server.`, 'muted')]);
+  } catch (e) {
+    show([line('p', 'No estimate: ' + e.message, 'error')]);
+  } finally {
+    button.disabled = false;
+  }
+});
+</script>
+</body>
+</html>

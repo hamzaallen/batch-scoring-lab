@@ -9,6 +9,7 @@ A production-style **batch ML inference pipeline** on NYC Yellow Taxi data. Ever
 **Assumptions**
 
 - The destination zone (`DOLocationID`) is treated as known at pickup, as it is for app and dispatch bookings; for a street hail it is not. The route-median and zone-distance features, and their gains, depend on this.
+- The model uses only what a booking knows: pickup time and zone, destination zone and passengers. `RatecodeID` ("the final rate code in effect at the end of the trip") and `VendorID` (known once a cab is assigned) stay in the data contract and drift checks but are not model inputs since `v0.17.0`.
 - Trips shorter than 1 or longer than 120 minutes are dropped as broken records before scoring and evaluation. That filter uses the dropoff time, so a live system would score every trip and apply it only when measuring error.
 
 ## Architecture
@@ -97,7 +98,8 @@ Pickup and dropoff zones were separate ID columns, so the trees had to assemble 
 | + absolute-error loss | Backtests: −0.2%, +0.3%, +1.0% | Below the gate on its own |
 | + route median (training-window lookup) | Backtests: +31.8%, +32.0%, +37.2%; MAE 6.88 → 4.32 | Shipped in `v0.11.0` |
 | + zone-centre distance | Backtests over the route model: +1.9%, +1.9%, +2.1% (Aug–Oct 2026); rare-route MAE about −29% | Shipped in `v0.15.0` |
-| + route median by time band (weekday/weekend × 5 parts of the day) | Backtests over route + distance: +1.1%, +1.6%, +2.1% (Aug–Oct 2026) | **Current design** (`v0.16.0`) |
+| + route median by time band (weekday/weekend × 5 parts of the day) | Backtests over route + distance: +1.1%, +1.6%, +2.1% (Aug–Oct 2026) | Shipped in `v0.16.0` |
+| Booking-time inputs only: no final rate code, no vendor | MAE 0.2–0.5% lower than with them; the previous model called without a rate code, as a booking must, was 1.4–6.6% worse (Aug–Oct 2026) | **Current design** (`v0.17.0`) |
 | + pickup and dropoff zone medians | +0.2%, +0.2%, +0.0%: within noise (rare routes −3.5%, 2% of trips) | Not adopted |
 | + US federal holiday flag | −0.2%, +0.9%, +0.2%; Labor Day −28% but Columbus Day +5% | Not adopted: mixes real days off with working holidays |
 
@@ -129,7 +131,7 @@ scripts/run_cycle.sh                  local cron alternative (lock, logging)
 .github/workflows/release-image.yml   publish Docker image on release tags
 .github/workflows/cycle-alert.yml     open an issue when a production cycle fails
 Dockerfile                            container image (uv, non-root)
-tests/                                57 tests, incl. an end-to-end cycle and online/batch parity
+tests/                                61 tests, incl. an end-to-end cycle and online/batch parity
 ```
 
 ## Run locally
@@ -158,7 +160,7 @@ git show origin/state:data/reports/production_history.csv
 
 ## Online serving
 
-The champion is also served behind FastAPI (`src/bsl/serve.py`): `POST /predict` for one trip, `POST /predict/batch` for up to 1,000, `GET /health`, interactive docs at `/docs`. It uses the same feature function, route table and `to_matrix` as the batch pipeline, and a CI test demands identical predictions online and in batch. A newly promoted champion is hot-reloaded without a restart; if it fails to load, the old one keeps serving.
+The champion is also served behind FastAPI (`src/bsl/serve.py`): `POST /predict` for one trip, `POST /predict/batch` for up to 1,000, `GET /health`, interactive docs at `/docs`, and a booking page at `/` that asks only what a booking knows and shows the estimate with the route's typical duration behind it. It uses the same feature function, route table and `to_matrix` as the batch pipeline, and a CI test demands identical predictions online and in batch. A newly promoted champion is hot-reloaded without a restart; if it fails to load, the old one keeps serving.
 
 ```bash
 docker compose up -d --build     # sync (models from the state branch) + serve (4 workers)

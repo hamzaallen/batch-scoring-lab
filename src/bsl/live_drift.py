@@ -16,7 +16,7 @@ import polars as pl
 
 import reference
 from drift import drift_columns, flag, psi_categorical, psi_quantile
-from features import CAT, NUM, pickup_features
+from features import BOOKING, pickup_features
 
 LIVE = Path(os.environ.get("BSL_LOG_DIR", "data/live"))
 MODELS = Path(os.environ.get("BSL_MODELS", "models"))
@@ -32,7 +32,7 @@ def read(start, end):
 
 
 def columns(days):
-    cols = drift_columns(CAT + NUM)
+    cols = drift_columns(BOOKING)
     if days % 7:                          # weekday mix only compares over whole weeks
         cols.remove("pickup_dow")
     return cols
@@ -59,7 +59,7 @@ def vs_training(cur, days):
         return out
     rows = [row(c, reference.psi_column(prof, c, served[c].drop_nulls().to_numpy()),
                 prof["columns"][c]["null_rate"], served[c].null_count() / served.height)
-            for c in columns(days)]
+            for c in columns(days) if c in prof["columns"]]
     rows.append(row("prediction", reference.psi_prediction(prof, served["prediction"].to_numpy()), 0.0, 0.0))
     out.update(status="ok", columns=rows)
     return out

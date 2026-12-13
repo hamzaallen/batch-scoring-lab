@@ -6,7 +6,7 @@ import joblib, numpy as np, polars as pl, sklearn, yaml
 from sklearn.ensemble import HistGradientBoostingRegressor
 from sklearn.metrics import mean_absolute_error
 
-from features import CAT, NUM, TARGET, to_matrix   # single source of truth
+from features import BOOKING, TARGET, to_matrix   # single source of truth
 import reference
 import routes
 import zones
@@ -14,7 +14,7 @@ from score import add_derived
 
 FEAT = Path("data/features")
 MODELS = Path("models")
-FEATURES = CAT + NUM                    # column order is part of the contract
+FEATURES = BOOKING                      # what a booking knows; column order is part of the contract
 SAMPLE, SEED = 500_000, 42
 
 

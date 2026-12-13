@@ -22,7 +22,7 @@ def fake_download(ym):
     y, m = map(int, ym.split("-"))
     pick = [datetime(y, m, 1) + timedelta(minutes=int(x)) for x in rng.integers(0, 27 * 24 * 60, n)]
     drop = [p + timedelta(minutes=float(d)) for p, d in zip(pick, rng.uniform(2, 60, n))]
-    pl.DataFrame({
+    df = pl.DataFrame({
         "VendorID": rng.choice([1, 2], n).astype(np.int32),
         "tpep_pickup_datetime": pick,
         "tpep_dropoff_datetime": drop,
@@ -30,7 +30,10 @@ def fake_download(ym):
         "RatecodeID": rng.choice([1, 2], n),
         "PULocationID": rng.integers(1, 5, n).astype(np.int32),     # few zones: every route has 30+ trips,
         "DOLocationID": rng.integers(1, 5, n).astype(np.int32),     # so the route-median path is exercised
-    }).write_parquet(out)
+    })
+    gap = pl.Series(rng.random(n) < 0.1)                             # some records lack these, as in TLC data
+    df.with_columns(pl.when(gap).then(None).otherwise(pl.col(c)).alias(c)
+                    for c in ("passenger_count", "RatecodeID")).write_parquet(out)
     return out
 
 

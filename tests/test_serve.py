@@ -66,9 +66,35 @@ def test_online_equals_batch_for_the_same_trips(client):
     np.testing.assert_array_equal(online, rows["prediction"].to_numpy())
 
 
-def test_root_opens_the_docs(client):
-    r = client.get("/", follow_redirects=False)
-    assert r.status_code in (302, 307) and r.headers["location"] == "/docs"
+def test_root_serves_the_booking_page_and_docs_stay(client):
+    r = client.get("/")
+    assert r.status_code == 200 and "text/html" in r.headers["content-type"] and 'id="book"' in r.text
+    assert client.get("/docs").status_code == 200
+
+
+def test_zones_lists_bookable_zones_by_name(client):
+    zones = client.get("/zones").json()
+    assert {"id": 132, "borough": "Queens", "zone": "JFK Airport"} in zones
+    assert all(1 <= z["id"] <= 263 for z in zones)
+
+
+def test_a_booking_needs_no_vendor_or_rate_code(client):
+    booking = {k: v for k, v in TRIP.items() if k not in ("vendor_id", "ratecode_id")}
+    r = client.post("/predict", json=booking)
+    assert r.status_code == 200
+    assert r.json()["duration_min"] == client.post("/predict", json=TRIP).json()["duration_min"]   # unused
+    assert {"VendorID", "RatecodeID"}.isdisjoint(serve.STATE["current"].spec["features"])
+
+
+def test_prediction_shows_its_derived_inputs(client):
+    body = client.post("/predict", json=TRIP).json()
+    assert body["route_median_min"] > 0 and body["route_band_median_min"] > 0 and body["zone_distance_km"] >= 0
+
+
+def test_timezone_aware_pickup_is_read_as_new_york_time(client):
+    local = client.post("/predict", json=TRIP).json()["duration_min"]               # 08:30 in New York
+    utc = client.post("/predict", json={**TRIP, "pickup_datetime": "2025-01-15T13:30:00Z"}).json()["duration_min"]
+    assert local == utc                                                              # 13:30 UTC = 08:30 EST
 
 
 def test_batch_matches_single_and_is_bounded(client):
