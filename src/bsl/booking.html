@@ -52,16 +52,19 @@
 const ids = new Map();
 const name = (z) => z.zone + ', ' + z.borough;
 
-fetch('/zones').then((r) => r.json()).then((zones) => {
+fetch('/zones').then((r) => { if (!r.ok) throw new Error(); return r.json(); }).then((zones) => {
   const list = document.getElementById('zones');
-  zones.sort((a, b) => name(a).localeCompare(name(b)));
+  const seen = new Map();
+  for (const z of zones) seen.set(name(z), (seen.get(name(z)) || 0) + 1);
+  const label = (z) => (seen.get(name(z)) > 1 ? `${name(z)} (zone ${z.id})` : name(z));   // TLC repeats a few names
+  zones.sort((a, b) => label(a).localeCompare(label(b)));
   for (const z of zones) {
-    ids.set(name(z), z.id);
+    ids.set(label(z), z.id);
     const o = document.createElement('option');
-    o.value = name(z);
+    o.value = label(z);
     list.appendChild(o);
   }
-});
+}).catch(() => show([line('p', 'Could not load the list of zones: is the API running?', 'error')]));
 fetch('/health').then((r) => r.json()).then((h) => {
   document.getElementById('model').textContent = 'Model in service: ' + h.model_version + '.';
 });

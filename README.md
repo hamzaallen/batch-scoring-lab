@@ -160,7 +160,7 @@ git show origin/state:data/reports/production_history.csv
 
 ## Online serving
 
-The champion is also served behind FastAPI (`src/bsl/serve.py`): `POST /predict` for one trip, `POST /predict/batch` for up to 1,000, `GET /health`, interactive docs at `/docs`, and a booking page at `/` that asks only what a booking knows and shows the estimate with the route's typical duration behind it. It uses the same feature function, route table and `to_matrix` as the batch pipeline, and a CI test demands identical predictions online and in batch. A newly promoted champion is hot-reloaded without a restart; if it fails to load, the old one keeps serving.
+The champion is also served behind FastAPI (`src/bsl/serve.py`): `POST /predict` for one trip, `POST /predict/batch` for up to 1,000, `GET /health`, interactive docs at `/docs`, and a booking page at `/` that asks only what a booking knows and shows the estimate with the route's typical duration behind it. It uses the same feature code (`pickup_features`, `add_derived`) and `to_matrix` as the batch pipeline, and a CI test demands identical predictions online and in batch. A newly promoted champion is hot-reloaded without a restart; if it fails to load, the old one keeps serving.
 
 ```bash
 docker compose up -d --build     # sync (models from the state branch) + serve (4 workers)

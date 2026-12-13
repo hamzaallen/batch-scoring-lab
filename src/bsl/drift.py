@@ -2,7 +2,7 @@ import json, sys
 from pathlib import Path
 import numpy as np, polars as pl, yaml
 
-from features import TARGET
+from features import CAT, NUM, TARGET
 
 FEAT, OUT = Path("data/features"), Path("data/output")
 REPORTS, MODELS = Path("data/reports"), Path("models")
@@ -61,11 +61,11 @@ def flag(v):
 
 
 def report(version, ref_ym, cur_ym):
-    spec = yaml.safe_load((MODELS / version / "feature_spec.yaml").read_text())
     ref, cur = load(ref_ym, version), load(cur_ym, version)
 
     rows = []
-    for col in drift_columns(spec["features"]):                    # all our features are discrete
+    for col in drift_columns(CAT + NUM):     # every input column, model input or not: data drift is watched
+                                             # apart from what the model uses (all our columns are discrete)
         v = psi_categorical(ref[col].drop_nulls().to_numpy(),
                             cur[col].drop_nulls().to_numpy())
         rows.append({"column": col, "psi": round(v, 4), "flag": flag(v),

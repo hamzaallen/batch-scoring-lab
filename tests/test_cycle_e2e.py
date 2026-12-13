@@ -55,7 +55,10 @@ def test_full_cycle_end_to_end(tmp_path, monkeypatch):
     assert log["status"] == "ok", log.get("error")
     assert Path("data/output/model=v0/ym=2025-01/part-0.parquet").exists()
     assert Path("models/v202412w12/meta.json").exists()
-    assert list(Path("data/reports").glob("drift_v0_*_vs_2025-01.json"))
+    reports = list(Path("data/reports").glob("drift_v0_*_vs_2025-01.json"))
+    assert reports
+    drifted = {c["column"] for c in json.loads(reports[0].read_text())["columns"]}
+    assert {"VendorID", "RatecodeID"} <= drifted          # watched for drift, though not model inputs
     assert Path("models/CHAMPION").read_text().strip() in {"v0", "v202412w12"}
     spec = yaml.safe_load(Path("models/v202412w12/feature_spec.yaml").read_text())
     assert spec["derived"] == ["route_median", "zone_distance_km", "route_band_median"]  # derived features...
