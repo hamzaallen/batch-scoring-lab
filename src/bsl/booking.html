@@ -87,6 +87,31 @@ function show(nodes) {
   box.hidden = false;
 }
 
+// One key per estimate: if the network drops and the click is retried, the server returns the
+// booking it already made (Idempotency-Key) instead of making a second one.
+function bookButton(trip) {
+  const key = crypto.randomUUID ? crypto.randomUUID() : Date.now() + '-' + Math.random().toString(16).slice(2);
+  const button = line('button', 'Book this trip');
+  button.type = 'button';
+  const status = line('p', '', 'muted');
+  button.addEventListener('click', async () => {
+    button.disabled = true;
+    try {
+      const r = await fetch('/bookings', { method: 'POST', body: JSON.stringify(trip),
+        headers: { 'content-type': 'application/json', 'idempotency-key': key } });
+      const b = await r.json();
+      if (!r.ok) throw new Error(b.detail || 'the API answered ' + r.status);
+      status.className = 'muted';
+      status.textContent = `${r.status === 201 ? 'Booked' : 'Already booked'}: reference ${b.booking_id.slice(0, 8)}.`;
+    } catch (e) {
+      status.className = 'error';
+      status.textContent = 'Not booked: ' + e.message + '.';
+      button.disabled = false;
+    }
+  });
+  return [button, status];
+}
+
 document.getElementById('book').addEventListener('submit', async (ev) => {
   ev.preventDefault();
   const from = ids.get(document.getElementById('pickup').value);
@@ -96,9 +121,10 @@ document.getElementById('book').addEventListener('submit', async (ev) => {
   const button = document.getElementById('go');
   button.disabled = true;
   try {
+    const trip = { pickup_datetime: when, pickup_zone: from, dropoff_zone: to,
+                   passenger_count: Number(document.getElementById('pax').value) };
     const r = await fetch('/predict', { method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ pickup_datetime: when, pickup_zone: from, dropoff_zone: to,
-                             passenger_count: Number(document.getElementById('pax').value) }) });
+      body: JSON.stringify(trip) });
     if (!r.ok) throw new Error('The API answered ' + r.status + '.');
     const d = await r.json();
     const arrive = new Date(when + ':00Z');                  // clock arithmetic only, no time zone
@@ -112,7 +138,8 @@ document.getElementById('book').addEventListener('submit', async (ev) => {
     show([line('p', `${Math.round(d.duration_min)} min`, 'big'),
           line('p', `Arriving around ${arrive.toISOString().slice(11, 16)}, New York time.`, 'muted'),
           ...(why.children.length ? [why] : []),
-          line('p', `Model ${d.model_version}, answered in ${r.headers.get('x-process-time-ms')} ms on the server.`, 'muted')]);
+          line('p', `Model ${d.model_version}, answered in ${r.headers.get('x-process-time-ms')} ms on the server.`, 'muted'),
+          ...bookButton(trip)]);
   } catch (e) {
     show([line('p', 'No estimate: ' + e.message, 'error')]);
   } finally {

@@ -9,5 +9,8 @@ serve:
     type: NodePort
     nodePort: 30080                 # deploy/kind.yaml maps it to http://localhost:8080
 
+postgres:
+  enabled: true                     # password in the Secret bsl-db, made by scripts/kind.sh
+
 cycle:
   suspend: true                     # run it by hand: kubectl -n bsl create job --from=cronjob/bsl-cycle <name>
