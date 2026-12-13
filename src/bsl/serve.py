@@ -5,6 +5,7 @@ pipeline, so a trip gets the same prediction online as in batch: no train/serve 
 Run from a folder that holds models/:  uvicorn --app-dir src/bsl serve:app
 """
 import asyncio
+import functools
 import os
 import queue
 import threading
@@ -18,7 +19,7 @@ from zoneinfo import ZoneInfo
 import numpy as np
 import polars as pl
 from fastapi import FastAPI
-from fastapi.responses import RedirectResponse
+from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
 from threadpoolctl import ThreadpoolController
 
@@ -44,18 +45,22 @@ class Champion:
 
 
 class Trip(BaseModel):
-    """What a booking knows at pickup. The destination zone is part of the request."""
+    """What a booking knows: pickup time and zone, destination zone, passengers.
+    vendor_id and ratecode_id are accepted for models trained before v0.17.0; newer models ignore them."""
     pickup_datetime: datetime
     pickup_zone: int = Field(ge=1, le=265)
     dropoff_zone: int = Field(ge=1, le=265)
-    vendor_id: int = Field(ge=1)
-    ratecode_id: int | None = Field(default=None, ge=1, le=99)
     passenger_count: int | None = Field(default=None, ge=0, le=9)
+    vendor_id: int | None = Field(default=None, ge=1)
+    ratecode_id: int | None = Field(default=None, ge=1, le=99)
 
 
 class Prediction(BaseModel):
     duration_min: float
     model_version: str
+    route_median_min: float | None = None          # the derived inputs behind this prediction, when the model
+    route_band_median_min: float | None = None     # has them: typical duration of the route, overall and at
+    zone_distance_km: float | None = None          # this time of day, and the distance between zone centres
 
 
 class Batch(BaseModel):
@@ -184,8 +189,11 @@ def to_frame(trips):
 
 def predict_frame(df, champ=None):
     champ = champ or STATE["current"]    # read once: model and spec always come from the same bundle
+    return predict_derived(add_derived(pickup_features(df), champ.spec), champ)
+
+
+def predict_derived(df, champ):
     spec = champ.spec
-    df = add_derived(pickup_features(df), spec)
     cols = spec["features"] + spec.get("derived", [])
     X = to_matrix(df, cols, spec["dtype"])
     # One OpenMP thread per prediction. sklearn would otherwise start a thread per core for every
@@ -217,9 +225,26 @@ async def server_timing(request, call_next):
     return response
 
 
+PAGE = Path(__file__).with_name("booking.html")
+ZONES = Path(__file__).with_name("taxi_zone_lookup.csv")   # TLC's zone lookup: LocationID, Borough, Zone
+
+
 @app.get("/", include_in_schema=False)
 def root():
-    return RedirectResponse("/docs")         # the bare address opens the interactive API page
+    """The booking page: pickup, destination, time and passengers in, predicted duration out."""
+    return HTMLResponse(PAGE.read_text())
+
+
+@functools.lru_cache(maxsize=1)
+def zone_names():
+    df = pl.read_csv(ZONES).filter(pl.col("LocationID").is_between(1, 263))   # 264, 265: unknown, outside NYC
+    return [{"id": r["LocationID"], "borough": r["Borough"], "zone": r["Zone"]} for r in df.iter_rows(named=True)]
+
+
+@app.get("/zones")
+def zones():
+    """Zones a booking can choose, by name and borough."""
+    return zone_names()
 
 
 @app.get("/health")
@@ -234,9 +259,17 @@ def health():
 def predict(trip: Trip):
     champ = STATE["current"]
     frame = to_frame([trip])
-    preds = predict_frame(frame, champ)
+    derived = add_derived(pickup_features(frame), champ.spec)
+    preds = predict_derived(derived, champ)
     STATE["log"].add(frame, preds, champ.version)
-    return Prediction(duration_min=round(float(preds[0]), 2), model_version=champ.version)
+
+    def used(col):
+        v = derived[col][0] if col in derived.columns else None
+        return None if v is None else round(float(v), 2)
+
+    return Prediction(duration_min=round(float(preds[0]), 2), model_version=champ.version,
+                      route_median_min=used("route_median"), route_band_median_min=used("route_band_median"),
+                      zone_distance_km=used("zone_distance_km"))
 
 
 @app.post("/predict/batch", response_model=BatchPrediction)

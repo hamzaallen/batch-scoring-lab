@@ -22,7 +22,7 @@ def fake_download(ym):
     y, m = map(int, ym.split("-"))
     pick = [datetime(y, m, 1) + timedelta(minutes=int(x)) for x in rng.integers(0, 27 * 24 * 60, n)]
     drop = [p + timedelta(minutes=float(d)) for p, d in zip(pick, rng.uniform(2, 60, n))]
-    pl.DataFrame({
+    df = pl.DataFrame({
         "VendorID": rng.choice([1, 2], n).astype(np.int32),
         "tpep_pickup_datetime": pick,
         "tpep_dropoff_datetime": drop,
@@ -30,7 +30,10 @@ def fake_download(ym):
         "RatecodeID": rng.choice([1, 2], n),
         "PULocationID": rng.integers(1, 5, n).astype(np.int32),     # few zones: every route has 30+ trips,
         "DOLocationID": rng.integers(1, 5, n).astype(np.int32),     # so the route-median path is exercised
-    }).write_parquet(out)
+    })
+    gap = pl.Series(rng.random(n) < 0.1)                             # some records lack these, as in TLC data
+    df.with_columns(pl.when(gap).then(None).otherwise(pl.col(c)).alias(c)
+                    for c in ("passenger_count", "RatecodeID")).write_parquet(out)
     return out
 
 
@@ -52,7 +55,10 @@ def test_full_cycle_end_to_end(tmp_path, monkeypatch):
     assert log["status"] == "ok", log.get("error")
     assert Path("data/output/model=v0/ym=2025-01/part-0.parquet").exists()
     assert Path("models/v202412w12/meta.json").exists()
-    assert list(Path("data/reports").glob("drift_v0_*_vs_2025-01.json"))
+    reports = list(Path("data/reports").glob("drift_v0_*_vs_2025-01.json"))
+    assert reports
+    drifted = {c["column"] for c in json.loads(reports[0].read_text())["columns"]}
+    assert {"VendorID", "RatecodeID"} <= drifted          # watched for drift, though not model inputs
     assert Path("models/CHAMPION").read_text().strip() in {"v0", "v202412w12"}
     spec = yaml.safe_load(Path("models/v202412w12/feature_spec.yaml").read_text())
     assert spec["derived"] == ["route_median", "zone_distance_km", "route_band_median"]  # derived features...
