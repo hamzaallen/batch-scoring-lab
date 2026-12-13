@@ -4,6 +4,7 @@
 #   scripts/aws.sh plan      show what would change; changes nothing
 #   scripts/aws.sh github    give the release workflow its AWS role (a repository secret)
 #   scripts/aws.sh outputs   bucket, registry and role names
+#   scripts/aws.sh images    what the registry holds: tags (or untagged), kind, size
 #   scripts/aws.sh destroy   delete what infra/base created (asks first); the state bucket stays
 # Account numbers are masked in everything this script prints.
 set -euo pipefail
@@ -90,8 +91,13 @@ case "${1:-}" in
         for o in models_bucket ecr_repository_url github_role_arn; do
             printf '%-20s %s\n' "$o" "$(tf base output -raw "$o")"
         done | mask ;;
+    images)
+        # shellcheck disable=SC2016  # backticks are JMESPath literals, not shell
+        aws ecr describe-images --repository-name batch-scoring-lab --region "$REGION" --output table \
+            --query 'imageDetails[].{pushed: imagePushedAt, tags: join(`,`, imageTags || `["untagged"]`), manifest: imageManifestMediaType, artifact: artifactMediaType, bytes: imageSizeInBytes}' \
+            | mask ;;
     destroy)
         init_base; base_vars
         tf base destroy "${BASE_VARS[@]}" ;;
-    *) sed -n '2,9p' "$0"; exit 1 ;;
+    *) sed -n '2,10p' "$0"; exit 1 ;;
 esac
