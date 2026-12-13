@@ -4,6 +4,10 @@ batch-scoring-lab {{ .Chart.AppVersion }} is installed in namespace {{ .Release.
   API logs:      kubectl -n {{ .Release.Namespace }} logs deploy/{{ .Release.Name }}-serve -c serve
   Autoscaling:   kubectl -n {{ .Release.Namespace }} get hpa
   Run the cycle: kubectl -n {{ .Release.Namespace }} create job --from=cronjob/{{ .Release.Name }}-cycle cycle-now
+  Migrations:    kubectl -n {{ .Release.Namespace }} logs job/{{ .Release.Name }}-migrate
+{{- if .Values.postgres.enabled }}
+  Database:      kubectl -n {{ .Release.Namespace }} exec -it statefulset/{{ .Release.Name }}-postgres -- psql -U bsl
+{{- end }}
 {{- if eq .Values.serve.service.type "NodePort" }}
   Booking page:  http://localhost:8080 (kind)
 {{- else }}

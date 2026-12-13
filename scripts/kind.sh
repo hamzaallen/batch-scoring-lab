@@ -3,7 +3,7 @@
 #   scripts/kind.sh up       create the cluster and metrics-server (autoscaling needs CPU metrics)
 #   scripts/kind.sh images   build both images and load them into the cluster
 #   scripts/kind.sh deploy   install or upgrade the Helm chart
-#   scripts/kind.sh check    health, a booking, self-healing, a rollout under traffic, one cycle
+#   scripts/kind.sh check    health, an estimate, self-healing, a rollout under traffic, bookings in PostgreSQL, one cycle
 #   scripts/kind.sh down     delete the cluster
 #   scripts/kind.sh all      up, images, deploy, check
 set -euo pipefail
@@ -39,10 +39,17 @@ deploy() {
     # the image id as a pod annotation: pods restart when the image changed, not otherwise
     local id
     id=$(docker image inspect -f '{{.Id}}' bsl:serve-local | cut -d: -f2 | cut -c1-12)
+    kubectl --context "$CTX" create namespace "$NS" --dry-run=client -o yaml | kubectl --context "$CTX" apply -f - >/dev/null
     if [ -n "${GITHUB_TOKEN:-}" ]; then   # optional: lifts GitHub's anonymous rate limit (CI sets it)
-        kubectl --context "$CTX" create namespace "$NS" --dry-run=client -o yaml | kubectl --context "$CTX" apply -f -
         k create secret generic bsl-github --from-literal=token="$GITHUB_TOKEN" --dry-run=client -o yaml \
             | k apply -f - >/dev/null
+    fi
+    if ! k get secret bsl-db >/dev/null 2>&1; then   # made once: the database keeps the first password
+        local pw
+        pw=$(python3 -c 'import secrets; print(secrets.token_hex(16))')
+        k create secret generic bsl-db --from-literal=password="$pw" \
+            --from-literal=url="postgresql+psycopg://bsl:$pw@bsl-postgres:5432/bsl" >/dev/null
+        echo "database password created (Secret bsl-db; it never leaves the cluster)"
     fi
     helm upgrade --install bsl deploy/chart --kube-context "$CTX" -n "$NS" --create-namespace \
         -f deploy/chart/values-kind.yaml --set-string "serve.podAnnotations.bsl-image-id=$id" \
@@ -70,7 +77,7 @@ check() {
     echo "== health"
     curl -fsS "$URL/health"; echo
 
-    echo "== a booking: Midtown to JFK, Monday 08:30"
+    echo "== an estimate: Midtown to JFK, Monday 08:30"
     curl -fsS -X POST "$URL/predict" -H 'content-type: application/json' -d "$TRIP"; echo
 
     echo "== self-healing: delete a pod, Kubernetes replaces it"
@@ -79,7 +86,7 @@ check() {
     k delete pod "$pod" --wait=false
     ready "$pod"
 
-    echo "== rolling restart while bookings keep coming"
+    echo "== rolling restart while estimates keep coming"
     k rollout restart deploy/bsl-serve
     k rollout status deploy/bsl-serve --timeout=5m >/dev/null &
     local watcher=$! total=0 failed=0
@@ -89,7 +96,26 @@ check() {
         total=$((total + 1))
     done
     wait "$watcher"
-    echo "$total bookings during the rollout, $failed failed"
+    echo "$total estimates during the rollout, $failed failed"
+
+    echo "== bookings in PostgreSQL: a booking, a retry with the same key, an outcome"
+    local tmp key code1 code2 id1 id2
+    tmp=$(mktemp -d)
+    key="check-$(date +%s)"
+    code1=$(curl -sS -o "$tmp/1.json" -w '%{http_code}' -X POST "$URL/bookings" \
+        -H 'content-type: application/json' -H "idempotency-key: $key" -d "$TRIP")
+    code2=$(curl -sS -o "$tmp/2.json" -w '%{http_code}' -X POST "$URL/bookings" \
+        -H 'content-type: application/json' -H "idempotency-key: $key" -d "$TRIP")
+    id1=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1])).get("booking_id"))' "$tmp/1.json")
+    id2=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1])).get("booking_id"))' "$tmp/2.json")
+    if [ "$code1" != 201 ] || [ "$code2" != 200 ] || [ "$id1" != "$id2" ]; then
+        echo "FAIL: booking answered $code1, the retry $code2"; cat "$tmp/1.json" "$tmp/2.json"; return 1
+    fi
+    echo "booked $id1 (201); the retry returned the same booking (200), not a second one"
+    curl -fsS -o /dev/null -X POST "$URL/bookings/$id1/outcome" -H 'content-type: application/json' -d '{"actual_min": 35}'
+    echo "live accuracy (bookings with a known outcome):"
+    curl -fsS "$URL/accuracy"; echo
+    rm -rf "$tmp"
 
     echo "== the monthly cycle, once, on a copy of the state"
     local job status
@@ -107,7 +133,7 @@ check() {
     k logs "job/$job" -c restore
     k logs "job/$job" -c cycle --tail=20
 
-    [ "$failed" -eq 0 ] || { echo "FAIL: $failed bookings failed during the rollout"; return 1; }
+    [ "$failed" -eq 0 ] || { echo "FAIL: $failed estimates failed during the rollout"; return 1; }
     echo "== all checks passed"
 }
 

@@ -40,6 +40,20 @@ capabilities:
   drop: ["ALL"]
 {{- end }}
 
+{{- define "bsl.dbSecret" -}}
+{{ .Values.database.secretName | default (printf "%s-db" .Release.Name) }}
+{{- end }}
+
+{{/* the database URL, optional: without the Secret, the API predicts and bookings answer 503 */}}
+{{- define "bsl.dbEnv" -}}
+- name: BSL_DATABASE_URL
+  valueFrom:
+    secretKeyRef:
+      name: {{ include "bsl.dbSecret" . }}
+      key: url
+      optional: true
+{{- end }}
+
 {{/* optional GitHub token from the Secret <release>-github: avoids the anonymous API rate limit (CI sets it) */}}
 {{- define "bsl.githubToken" -}}
 - name: GITHUB_TOKEN

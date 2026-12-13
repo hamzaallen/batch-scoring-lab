@@ -124,18 +124,21 @@ src/bsl/
   backtest_loss.py  loss and route-feature backtest (diagnosis)
   backtest_distance.py  zone-distance backtest
   backtest_derived.py   time-band, zone-median and holiday backtest
+  db.py         PostgreSQL prediction store: bookings, predictions, outcomes
+  migrate.py    schema migrations (Alembic, src/bsl/migrations), run once per deployment
 scripts/zone_centroids.py            zone centres from the TLC shapefile (run once)
 scripts/run_cycle.sh                  local cron alternative (lock, logging)
 scripts/kind.sh                       local Kubernetes: cluster, images, chart, checks
 scripts/aws.sh                        AWS foundations with Terraform: plan, apply, outputs, destroy
 infra/                                Terraform: state bucket (bootstrap); models bucket, ECR, GitHub role (base)
-deploy/chart/                         Helm chart: API + model-sync sidecar, autoscaling, cycle CronJob
+deploy/chart/                         Helm chart: API + model-sync sidecar, autoscaling, cycle CronJob,
+                                      migration Job, PostgreSQL for kind
 .github/workflows/monthly-cycle.yml   scheduled production run
 .github/workflows/ci.yml              tests on every PR
 .github/workflows/release-image.yml   publish Docker image on release tags
 .github/workflows/cycle-alert.yml     open an issue when a production cycle fails
 Dockerfile                            container image (uv, non-root)
-tests/                                64 tests, incl. an end-to-end cycle and online/batch parity
+tests/                                73 tests, incl. an end-to-end cycle and online/batch parity
 ```
 
 ## Run locally
@@ -167,7 +170,8 @@ git show origin/state:data/reports/production_history.csv
 The champion is also served behind FastAPI (`src/bsl/serve.py`): `POST /predict` for one trip, `POST /predict/batch` for up to 1,000, `GET /health`, interactive docs at `/docs`, and a booking page at `/` that asks only what a booking knows and shows the estimate with the route's typical duration behind it. It uses the same feature code (`pickup_features`, `add_derived`) and `to_matrix` as the batch pipeline, and a CI test demands identical predictions online and in batch. A newly promoted champion is hot-reloaded without a restart; if it fails to load, the old one keeps serving.
 
 ```bash
-docker compose up -d --build     # sync (models from the state branch) + serve (4 workers)
+cp .env.example .env             # once: set the database password
+docker compose up -d --build     # postgres + migrate, sync (models from the state branch), serve (4 workers)
 curl localhost:8000/health
 uv run python scripts/loadtest.py  # p50/p95/p99 and throughput against a 50 ms p95 budget
 ```
@@ -176,13 +180,31 @@ Every response is fast because monitoring is off the request path: a sample of t
 
 Measured with the production model on 12 cores: p95 10 ms for a single caller; about 145 trips/s per worker (one OpenMP thread per prediction: 3.4x over the default under concurrency); about 14,700 trips/s through `/predict/batch`.
 
+## Bookings and live accuracy (PostgreSQL)
+
+A booking is a business record, so it lives in PostgreSQL rather than in a log file. `POST /bookings` saves the trip and the prediction the customer was shown in one transaction, before answering. A retry with the same `Idempotency-Key` header returns the first booking (200) instead of creating a second one, and the same key with a different trip is refused (409). When the trip is over, `POST /bookings/{id}/outcome` records how long it really took, and `GET /accuracy` reads MAE and bias per day and model version from the `live_accuracy` view: the live counterpart of the monthly batch evaluation.
+
+| Table | Holds |
+|---|---|
+| `bookings` | pickup time and zones, passengers, the idempotency key (unique) |
+| `predictions` | one row per booking and model version, so a shadow model can sit next to the champion |
+| `outcomes` | the real duration, recorded later |
+
+The schema changes only through migrations (Alembic, `src/bsl/migrations`), run by `src/bsl/migrate.py` as their own step: a Compose service, a Kubernetes Job after each install and upgrade. The API never changes the schema. The database is optional: without it, or when it is down, `/predict` keeps working and only the booking endpoints answer 503; `/health` reports the last database state seen without querying it. `tests/test_db.py` runs against a real PostgreSQL (a service container in CI), checks that the migrations create exactly the tables the code uses, and runs them down and up again.
+
+```bash
+docker compose up -d postgres
+BSL_TEST_DATABASE_URL=postgresql+psycopg://bsl:$(grep BSL_DB_PASSWORD .env | cut -d= -f2)@localhost:55432/bsl_test uv run pytest -q tests/test_db.py
+```
+
 ## Kubernetes
 
-`deploy/chart` runs the same system on Kubernetes. Each API pod has two containers sharing a `models/` folder: the model sync as a native sidecar, which starts first, and the API, which starts only once a champion is there. Two pods at least, more under CPU load (HorizontalPodAutoscaler), rolling updates that never drop below the wanted number of ready pods, and health checks that take a pod out of traffic before it is restarted. Containers run as a normal user on a read-only filesystem. The monthly cycle is a CronJob that copies the production state into its pod and runs the batch image; nothing is pushed back, so production stays on GitHub Actions.
+`deploy/chart` runs the same system on Kubernetes. Each API pod has two containers sharing a `models/` folder: the model sync as a native sidecar, which starts first, and the API, which starts only once a champion is there. Two pods at least, more under CPU load (HorizontalPodAutoscaler), rolling updates that never drop below the wanted number of ready pods, and health checks that take a pod out of traffic before it is restarted. Containers run as a normal user on a read-only filesystem. The monthly cycle is a CronJob that copies the production state into its pod and runs the batch image; nothing is pushed back, so production stays on GitHub Actions. On kind the chart also runs PostgreSQL as a one-pod StatefulSet with its own disk, its password in a Secret that `scripts/kind.sh` creates; on AWS that stays off and the API uses RDS.
 
 ```bash
 scripts/kind.sh all    # local cluster (kind), images, chart, then the checks:
-                       # health, a booking, a deleted pod replaced, a rollout under traffic, one cycle
+                       # health, an estimate, a deleted pod replaced, a rollout under traffic,
+                       # a booking and its retry in PostgreSQL, one cycle
                        # booking page: http://localhost:8080
 scripts/kind.sh down
 ```

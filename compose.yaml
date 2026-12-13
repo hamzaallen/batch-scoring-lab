@@ -1,6 +1,34 @@
-# Online serving, locally:  docker compose up -d --build
+# Online serving, locally:  docker compose up -d --build   (first: cp .env.example .env)
 # sync copies new model bundles from the production state branch; serve hot-reloads them.
+# postgres stores bookings; migrate brings its schema up to date once, then exits.
 services:
+  postgres:                           # development only: on AWS the database is RDS
+    image: postgres:18
+    environment:
+      POSTGRES_USER: bsl
+      POSTGRES_DB: bsl
+      POSTGRES_PASSWORD: ${BSL_DB_PASSWORD:?copy .env.example to .env and set a password}
+    volumes:
+      - pgdata:/var/lib/postgresql    # PostgreSQL 18 keeps its data under /var/lib/postgresql/18
+      - ./deploy/postgres-init.sql:/docker-entrypoint-initdb.d/init.sql:ro   # adds bsl_test, once
+    ports:
+      - "127.0.0.1:55432:5432"        # psql and the database tests, from this machine only
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U bsl -d bsl"]
+      interval: 5s
+      retries: 20
+    restart: unless-stopped
+
+  migrate:                            # runs once per `up`, then exits; the API never changes the schema
+    image: ghcr.io/hamzaallen/batch-scoring-lab:serve
+    build: {context: ., target: serve}
+    entrypoint: ["uv", "run", "--no-sync", "python", "-u", "src/bsl/migrate.py"]
+    environment:
+      BSL_DATABASE_URL: postgresql+psycopg://bsl:${BSL_DB_PASSWORD}@postgres:5432/bsl
+    depends_on:
+      postgres: {condition: service_healthy}
+    restart: "no"
+
   sync:
     image: ghcr.io/hamzaallen/batch-scoring-lab:serve
     build: {context: ., target: serve}
@@ -24,6 +52,8 @@ services:
       BSL_WORKERS: "4"
       BSL_RELOAD_SECONDS: "60"
       BSL_LOG_SAMPLE: "${BSL_LOG_SAMPLE:-0.1}"   # BSL_LOG_SAMPLE=1 logs every trip
+      BSL_DATABASE_URL: postgresql+psycopg://bsl:${BSL_DB_PASSWORD}@postgres:5432/bsl   # bookings only:
+                                      # serve does not wait for it, /predict works without it
     volumes:
       - models:/app/models:ro         # the service never writes models
       - live:/app/data/live           # sampled request log
@@ -49,3 +79,4 @@ services:
 volumes:
   models:
   live:
+  pgdata:

@@ -54,7 +54,7 @@ plan_apply() {   # plan to a file, show it, apply exactly that plan after a yes
 }
 
 bootstrap() {   # the state bucket must exist before infra/base can keep its state in it
-    if aws s3api head-bucket --bucket "$STATE_BUCKET" 2>/dev/null; then return 0; fi
+    if aws s3api head-bucket --bucket "$STATE_BUCKET" >/dev/null 2>&1; then return 0; fi
     echo "== state bucket (once)"
     tf bootstrap init -input=false >/dev/null
     plan_apply bootstrap -var "region=$REGION" -var "bucket=$STATE_BUCKET"
@@ -74,7 +74,7 @@ base_vars() {
 
 case "${1:-}" in
     plan)
-        aws s3api head-bucket --bucket "$STATE_BUCKET" 2>/dev/null \
+        aws s3api head-bucket --bucket "$STATE_BUCKET" >/dev/null 2>&1 \
             || { echo "no state bucket yet: the first 'scripts/aws.sh apply' creates it"; exit 0; }
         init_base; base_vars
         tf base plan -input=false "${BASE_VARS[@]}" | mask ;;
