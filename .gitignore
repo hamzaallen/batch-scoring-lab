@@ -4,3 +4,7 @@ models/
 __pycache__/
 *.pyc
 logs/
+.terraform/
+*.tfstate
+*.tfstate.*
+tfplan

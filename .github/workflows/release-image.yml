@@ -7,11 +7,17 @@ on:
 permissions:
   contents: read
   packages: write
+  id-token: write          # lets the job ask GitHub for an OIDC token that AWS can verify
+
+env:
+  AWS_REGION: eu-west-1
 
 jobs:
   image:
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    env:
+      AWS_ROLE_ARN: ${{ secrets.AWS_ROLE_ARN }}   # set by scripts/aws.sh github; without it, ECR is skipped
     steps:
       - uses: actions/checkout@v7
       - name: Tag matches pyproject version
@@ -31,3 +37,23 @@ jobs:
           docker build -t $IMAGE:${{ github.ref_name }} -t $IMAGE:latest .
           docker build --target serve -t $IMAGE:serve-${{ github.ref_name }} -t $IMAGE:serve .
           docker push --all-tags $IMAGE
+      - name: Sign in to AWS without stored keys (OIDC)
+        if: env.AWS_ROLE_ARN != ''
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ env.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+          mask-aws-account-id: true
+      - name: Push to Amazon ECR
+        if: env.AWS_ROLE_ARN != ''
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          account=$(aws sts get-caller-identity --query Account --output text)
+          echo "::add-mask::$account"   # the logs of a public repository are public
+          registry=$account.dkr.ecr.$AWS_REGION.amazonaws.com
+          aws ecr get-login-password | docker login --username AWS --password-stdin "$registry"
+          for t in "$TAG" "serve-$TAG"; do
+            docker tag "ghcr.io/${{ github.repository }}:$t" "$registry/batch-scoring-lab:$t"
+            docker push "$registry/batch-scoring-lab:$t"
+          done

@@ -40,6 +40,27 @@ jobs:
       - run: docker build -t bsl:ci .                         # batch (default target)
       - run: docker build --target serve -t bsl:serve-ci .    # online service
 
+  terraform:                        # infra/ is formatted and valid (no AWS access needed)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Terraform
+        run: |
+          command -v terraform || {
+            wget -qO- https://apt.releases.hashicorp.com/gpg | sudo gpg --dearmor --yes -o /usr/share/keyrings/hashicorp-archive-keyring.gpg
+            echo "deb [signed-by=/usr/share/keyrings/hashicorp-archive-keyring.gpg] https://apt.releases.hashicorp.com $(lsb_release -cs) main" | sudo tee /etc/apt/sources.list.d/hashicorp.list
+            sudo apt-get update -qq && sudo apt-get install -y -qq terraform
+          }
+          terraform version
+      - run: terraform fmt -check -recursive infra
+      - name: Validate
+        run: |
+          for d in bootstrap base; do
+            terraform -chdir=infra/$d init -backend=false -input=false >/dev/null
+            terraform -chdir=infra/$d validate
+          done
+
   kind:                             # the Helm chart on a real (throwaway) Kubernetes cluster
     runs-on: ubuntu-latest
     timeout-minutes: 30
