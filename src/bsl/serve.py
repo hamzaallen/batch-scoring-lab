@@ -1,6 +1,6 @@
 """Online scoring: the champion bundle behind POST /predict.
 
-Same feature function (pickup_features), route table and to_matrix as the batch
+Same feature function (pickup_features), derived features (add_derived) and to_matrix as the batch
 pipeline, so a trip gets the same prediction online as in batch: no train/serve skew.
 Run from a folder that holds models/:  uvicorn --app-dir src/bsl serve:app
 """
@@ -22,9 +22,8 @@ from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field
 from threadpoolctl import ThreadpoolController
 
-import routes
 from features import pickup_features, to_matrix
-from score import load_bundle
+from score import add_derived, load_bundle
 
 MODELS = Path("models")
 NYC = ZoneInfo("America/New_York")      # TLC timestamps are naive New York local time
@@ -186,9 +185,7 @@ def to_frame(trips):
 def predict_frame(df, champ=None):
     champ = champ or STATE["current"]    # read once: model and spec always come from the same bundle
     spec = champ.spec
-    df = pickup_features(df)
-    if spec.get("route_table") is not None:
-        df = routes.add(df, spec["route_table"])
+    df = add_derived(pickup_features(df), spec)
     cols = spec["features"] + spec.get("derived", [])
     X = to_matrix(df, cols, spec["dtype"])
     # One OpenMP thread per prediction. sklearn would otherwise start a thread per core for every
