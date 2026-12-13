@@ -24,9 +24,17 @@ TARGET = Path(os.environ.get("BSL_MODELS", "models"))
 EVERY = float(os.environ.get("BSL_SYNC_SECONDS", "300"))
 
 
+def api_request(url):
+    """A GitHub API request; with GITHUB_TOKEN set (CI does), it is not subject to the anonymous rate limit."""
+    req = urllib.request.Request(url, headers={"Accept": "application/vnd.github+json"})
+    if os.environ.get("GITHUB_TOKEN"):
+        req.add_header("Authorization", f"Bearer {os.environ['GITHUB_TOKEN']}")
+    return req
+
+
 def head_sha():
     """One small API call; the archive is downloaded only when the branch moved."""
-    with urllib.request.urlopen(f"https://api.github.com/repos/{REPO}/branches/{BRANCH}", timeout=30) as r:
+    with urllib.request.urlopen(api_request(f"https://api.github.com/repos/{REPO}/branches/{BRANCH}"), timeout=30) as r:
         return json.load(r)["commit"]["sha"]
 
 

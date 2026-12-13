@@ -1,0 +1,72 @@
+{{- if .Values.cycle.enabled }}
+# The monthly cycle as a CronJob, on a copy of the production state:
+#   restore - copies models/ and data/ from the state branch into the pod
+#   cycle   - the batch image, exactly as the production workflow runs it
+# Nothing is pushed back: production stays on GitHub Actions, the copy is gone with the pod.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ .Release.Name }}-cycle
+  labels:
+    {{- include "bsl.labels" . | nindent 4 }}
+    app.kubernetes.io/component: cycle
+spec:
+  schedule: {{ .Values.cycle.schedule | quote }}
+  timeZone: Etc/UTC
+  suspend: {{ .Values.cycle.suspend }}
+  concurrencyPolicy: Forbid           # never two cycles at once, like the workflow's concurrency group
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 0                 # a failed month is retried at the next scheduled run
+      activeDeadlineSeconds: 3600     # like the workflow's 60-minute timeout
+      ttlSecondsAfterFinished: 86400
+      template:
+        metadata:
+          labels:
+            {{- include "bsl.labels" . | nindent 12 }}
+            app.kubernetes.io/component: cycle
+        spec:
+          restartPolicy: Never
+          securityContext:
+            {{- include "bsl.podSecurity" . | nindent 12 }}
+          initContainers:
+            - name: restore
+              image: {{ include "bsl.cycleImage" . }}
+              imagePullPolicy: {{ .Values.image.pullPolicy }}
+              command: ["uv", "run", "--no-sync", "python", "-u", "src/bsl/restore_state.py"]
+              env:
+                {{- include "bsl.uvEnv" . | nindent 16 }}
+                {{- include "bsl.githubToken" . | nindent 16 }}
+              securityContext:
+                {{- include "bsl.containerSecurity" . | nindent 16 }}
+              resources:
+                requests: {cpu: 50m, memory: 128Mi}
+                limits: {memory: 512Mi}
+              volumeMounts:
+                - {name: models, mountPath: /app/models}
+                - {name: data, mountPath: /app/data}
+                - {name: tmp, mountPath: /tmp}
+          containers:
+            - name: cycle
+              image: {{ include "bsl.cycleImage" . }}
+              imagePullPolicy: {{ .Values.image.pullPolicy }}
+              args: [{{ .Values.cycle.months | quote }}]
+              env:
+                {{- include "bsl.uvEnv" . | nindent 16 }}
+              securityContext:
+                {{- include "bsl.containerSecurity" . | nindent 16 }}
+              resources:
+                {{- toYaml .Values.cycle.resources | nindent 16 }}
+              volumeMounts:
+                - {name: models, mountPath: /app/models}
+                - {name: data, mountPath: /app/data}
+                - {name: tmp, mountPath: /tmp}
+          volumes:
+            - {name: models, emptyDir: {}}
+            - name: data
+              emptyDir: {sizeLimit: 10Gi}   # raw and feature files of up to 14 months
+            - {name: tmp, emptyDir: {}}
+{{- end }}
