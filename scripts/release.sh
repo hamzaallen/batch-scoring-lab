@@ -2,7 +2,13 @@
 # Gitflow release in one command:  scripts/release.sh 0.11.5
 # release branch -> bump version -> PR into main -> wait for CI -> merge -> tag -> back-merge -> clean up
 set -euo pipefail
-v="${1:?usage: scripts/release.sh X.Y.Z}"
+v="${1:?usage: scripts/release.sh 0.11.5}"
+
+# fail fast, before anything is changed
+[[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "version must look like 0.11.5, got '$v'"; exit 1; }
+[ -z "$(git status --porcelain)" ] || { echo "working tree not clean: commit or stash first"; exit 1; }
+git fetch -q --tags
+! git rev-parse -q --verify "refs/tags/v$v" >/dev/null || { echo "v$v is already released"; exit 1; }
 
 git checkout develop && git pull
 git checkout -b "release/$v"

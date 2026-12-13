@@ -29,4 +29,5 @@ jobs:
         run: |
           IMAGE=ghcr.io/${{ github.repository }}
           docker build -t $IMAGE:${{ github.ref_name }} -t $IMAGE:latest .
+          docker build --target serve -t $IMAGE:serve-${{ github.ref_name }} -t $IMAGE:serve .
           docker push --all-tags $IMAGE
