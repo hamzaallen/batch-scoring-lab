@@ -1,0 +1,11 @@
+# Local Kubernetes cluster for batch-scoring-lab:  scripts/kind.sh up
+# One node (it runs the control plane and the workloads), nothing leaves the laptop.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+nodes:
+  - role: control-plane
+    extraPortMappings:              # the API's NodePort 30080 -> http://localhost:8080
+      - containerPort: 30080
+        hostPort: 8080
+        listenAddress: "127.0.0.1"
+        protocol: TCP

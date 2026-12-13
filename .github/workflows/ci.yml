@@ -39,3 +39,22 @@ jobs:
       - uses: actions/checkout@v7
       - run: docker build -t bsl:ci .                         # batch (default target)
       - run: docker build --target serve -t bsl:serve-ci .    # online service
+
+  kind:                             # the Helm chart on a real (throwaway) Kubernetes cluster
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - name: Tools
+        run: |
+          command -v kind || { curl -sSLo kind https://github.com/kubernetes-sigs/kind/releases/download/v0.33.0/kind-linux-amd64 && sudo install -m 0755 kind /usr/local/bin/kind; }
+          kind version && kubectl version --client && helm version --short
+      - run: helm lint deploy/chart -f deploy/chart/values-kind.yaml
+      - run: scripts/kind.sh all
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}   # the model sync reads the state branch through the GitHub API
+      - name: What the cluster saw
+        if: failure()
+        run: |
+          kubectl --context kind-bsl -n bsl get pods,jobs,events -o wide || true
+          kubectl --context kind-bsl -n bsl logs -l app.kubernetes.io/name=bsl --all-containers --tail=80 --prefix || true
