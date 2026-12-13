@@ -1,0 +1,16 @@
+# On EKS (a practice session from scripts/aws.sh up): images from ECR, the database on RDS.
+image:
+  repository: ""                    # set by scripts/aws.sh deploy: <account>.dkr.ecr.<region>.amazonaws.com/batch-scoring-lab
+  pullPolicy: IfNotPresent
+
+serve:
+  service:
+    type: ClusterIP                 # reached with kubectl port-forward: no load balancer to pay for or forget
+  autoscaling:
+    maxReplicas: 3                  # two t3.small nodes hold three API pods at most
+
+postgres:
+  enabled: false                    # RDS instead; its URL is in the Secret bsl-db, made by scripts/aws.sh
+
+cycle:
+  enabled: false                    # training needs more memory than t3.small has; production runs it on GitHub Actions
