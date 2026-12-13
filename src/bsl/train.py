@@ -42,13 +42,14 @@ def train(train_ym, valid_ym, version):
         raise FileExistsError(f"{out} exists: versions are immutable, choose a new one")
 
     months = train_ym.split(",")                     # one month or a window
-    table = routes.build_table(months)               # training window only: no leakage
+    table, bands = routes.build_tables(months)       # training window only: no leakage
     if table[routes.COLUMN].drop_nulls().n_unique() < 2:   # too little data (tests, tiny windows)
-        print("route table too small: training without the route feature")
-        table = None
+        print("route table too small: training without the route features")
+        table = bands = None
     centres = zones.table()                          # static reference data; a copy ships in the bundle
-    tables = {"route_table": table, "zone_table": centres}
-    derived = ([routes.COLUMN] if table is not None else []) + [zones.COLUMN]
+    tables = {"route_table": table, "zone_table": centres, "route_band_table": bands}
+    derived = ([routes.COLUMN] if table is not None else []) + [zones.COLUMN] \
+        + ([routes.BAND_COLUMN] if bands is not None else [])
     parts = [load(m, SAMPLE // len(months), tables, derived) for m in months]
     X_tr = np.vstack([p[0] for p in parts])
     y_tr = np.concatenate([p[1] for p in parts])
@@ -69,6 +70,7 @@ def train(train_ym, valid_ym, version):
     joblib.dump(model, tmp / "model.joblib")
     if table is not None:
         table.write_parquet(tmp / "routes.parquet")
+        bands.write_parquet(tmp / routes.BAND_FILE)
     centres.write_csv(tmp / zones.FILE)
     spec = {"features": FEATURES, "derived": derived, "dtype": "float32", "target": TARGET,
             "filters": {TARGET: [1, 120]}}
@@ -79,6 +81,7 @@ def train(train_ym, valid_ym, version):
         "created_at": datetime.now(timezone.utc).isoformat(),
         "train_partition": months[-1], "train_partitions": months, "valid_partition": valid_ym,
         "train_rows": len(y_tr), "loss": "absolute_error", "routes": 0 if table is None else table.height, "zone_centroids": centres.height,
+        "route_bands": 0 if bands is None else bands.height,
         "metrics": {"valid_mae": round(mae, 3),
                     "baseline_mae": round(mae_base, 3)},
         "git_commit": git_commit(),

@@ -42,7 +42,8 @@ flowchart TD
 | Promotion margin of 2% MAE on an unseen month | Avoids switching models on noise |
 | State = last successful cycle | A failed month is retried automatically |
 | Code on `main`, state on a `state` branch | Ephemeral runners stay stateless; only `main` writes production state |
-| Route medians built from the training window and shipped in the bundle | No leakage from the scored month; training and scoring use the same lookup table |
+| Route medians (overall and by time band) built from the training window and shipped in the bundle | No leakage from the scored month; training and scoring use the same lookup table |
+| Lookups by a sorted integer key instead of joins | A join hashes the whole table per call: ~4 ms per request saved online with production-size tables |
 | Zone centres (TLC shapefile) copied into every bundle; one `add_derived` for training, batch and online | A later change to the centres never changes an existing model's inputs; no train/serve skew |
 | Train with absolute-error loss | The gate judges MAE; squared error learns the mean of a right-skewed target |
 
@@ -95,7 +96,10 @@ Pickup and dropoff zones were separate ID columns, so the trees had to assemble 
 | 12-month window + `pickup_month` | Backtest Jan 2025: +11.5%, bias +2.57 → +0.46. Production Feb 2025: +7.8% | Champion Feb 2025 – Oct 2026 |
 | + absolute-error loss | Backtests: −0.2%, +0.3%, +1.0% | Below the gate on its own |
 | + route median (training-window lookup) | Backtests: +31.8%, +32.0%, +37.2%; MAE 6.88 → 4.32 | Shipped in `v0.11.0` |
-| + zone-centre distance | Backtests over the route model: +1.9%, +1.9%, +2.1% (Aug–Oct 2026); rare-route MAE about −29% | **Current design** (`v0.15.0`) |
+| + zone-centre distance | Backtests over the route model: +1.9%, +1.9%, +2.1% (Aug–Oct 2026); rare-route MAE about −29% | Shipped in `v0.15.0` |
+| + route median by time band (weekday/weekend × 5 parts of the day) | Backtests over route + distance: +1.1%, +1.6%, +2.1% (Aug–Oct 2026) | **Current design** (`v0.16.0`) |
+| + pickup and dropoff zone medians | +0.2%, +0.2%, +0.0%: within noise (rare routes −3.5%, 2% of trips) | Not adopted |
+| + US federal holiday flag | −0.2%, +0.9%, +0.2%; Labor Day −28% but Columbus Day +5% | Not adopted: mixes real days off with working holidays |
 
 Each change was backtested offline first, shipped through a release, and confirmed in production by the promotion gate.
 
@@ -111,12 +115,13 @@ src/bsl/
   drift.py      PSI per feature and prediction, bias, MAE
   compare.py    champion vs challenger, atomic promotion
   cycle.py      sensor, full monthly cycle, backfill
-  routes.py     route-median lookup (derived feature shipped in the bundle)
+  routes.py     route-median lookups, overall and by time band (shipped in the bundle)
   zones.py      zone-centre distance (derived feature; centres shipped in the bundle)
   history.py    production history table from cycle logs and drift reports
   slices.py     error by missing values and vendor (diagnosis)
   backtest_loss.py  loss and route-feature backtest (diagnosis)
   backtest_distance.py  zone-distance backtest
+  backtest_derived.py   time-band, zone-median and holiday backtest
 scripts/zone_centroids.py            zone centres from the TLC shapefile (run once)
 scripts/run_cycle.sh                  local cron alternative (lock, logging)
 .github/workflows/monthly-cycle.yml   scheduled production run
@@ -124,7 +129,7 @@ scripts/run_cycle.sh                  local cron alternative (lock, logging)
 .github/workflows/release-image.yml   publish Docker image on release tags
 .github/workflows/cycle-alert.yml     open an issue when a production cycle fails
 Dockerfile                            container image (uv, non-root)
-tests/                                56 tests, incl. an end-to-end cycle and online/batch parity
+tests/                                57 tests, incl. an end-to-end cycle and online/batch parity
 ```
 
 ## Run locally
