@@ -26,6 +26,19 @@ jobs:
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    services:
+      postgres:                       # a throwaway database for tests/test_db.py
+        image: postgres:18
+        env:
+          POSTGRES_USER: bsl
+          POSTGRES_PASSWORD: bsl-ci
+          POSTGRES_DB: bsl_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U bsl -d bsl_test"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+    env:
+      BSL_TEST_DATABASE_URL: postgresql+psycopg://bsl:bsl-ci@localhost:5432/bsl_test
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v10.4.2

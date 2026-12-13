@@ -70,6 +70,9 @@ spec:
               value: {{ .Values.serve.reloadSeconds | quote }}
             - name: BSL_LOG_SAMPLE
               value: {{ .Values.serve.logSample | quote }}
+            {{- include "bsl.dbEnv" . | nindent 12 }}
+            - name: BSL_DB_POOL
+              value: {{ .Values.database.pool | quote }}
           ports:
             - {name: http, containerPort: 8000}
           startupProbe:               # loading the champion takes a few seconds

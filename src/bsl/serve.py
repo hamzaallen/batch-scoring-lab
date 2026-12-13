@@ -2,6 +2,9 @@
 
 Same feature function (pickup_features), derived features (add_derived) and to_matrix as the batch
 pipeline, so a trip gets the same prediction online as in batch: no train/serve skew.
+Bookings (POST /bookings) are stored in PostgreSQL with their prediction, and the real duration is
+added later (POST /bookings/{id}/outcome): live accuracy is then one SQL view (GET /accuracy).
+The database is optional: without it, /predict works and only the booking endpoints answer 503.
 Run from a folder that holds models/:  uvicorn --app-dir src/bsl serve:app
 """
 import asyncio
@@ -10,19 +13,22 @@ import os
 import queue
 import threading
 import time
+import uuid
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import numpy as np
 import polars as pl
-from fastapi import FastAPI
-from fastapi.responses import HTMLResponse
+import sqlalchemy.exc
+from fastapi import FastAPI, Header, HTTPException, Response
+from fastapi.responses import HTMLResponse, JSONResponse
 from pydantic import BaseModel, Field
 from threadpoolctl import ThreadpoolController
 
+import db
 from features import pickup_features, to_matrix
 from score import add_derived, load_bundle
 
@@ -61,6 +67,21 @@ class Prediction(BaseModel):
     route_median_min: float | None = None          # the derived inputs behind this prediction, when the model
     route_band_median_min: float | None = None     # has them: typical duration of the route, overall and at
     zone_distance_km: float | None = None          # this time of day, and the distance between zone centres
+
+
+class Booking(BaseModel):
+    booking_id: uuid.UUID
+    created_at: datetime
+    pickup_datetime: datetime                        # New York local time
+    pickup_zone: int
+    dropoff_zone: int
+    passenger_count: int | None
+    prediction: Prediction                           # what the customer was shown
+    actual_min: float | None = None                  # the real duration, once recorded
+
+
+class Outcome(BaseModel):
+    actual_min: float = Field(gt=0, le=600)          # minutes
 
 
 class Batch(BaseModel):
@@ -217,6 +238,21 @@ async def lifespan(app):
 app = FastAPI(title="batch-scoring-lab online scoring", lifespan=lifespan)
 
 
+@app.exception_handler(db.NotConfigured)
+def no_database(request, exc):
+    return JSONResponse(status_code=503, content={"detail": "bookings need a database: set BSL_DATABASE_URL"})
+
+
+@app.exception_handler(sqlalchemy.exc.SQLAlchemyError)
+def database_error(request, exc):
+    """The database failing must not look like a bug: 503, and /predict keeps working."""
+    db.state["database"] = f"error: {type(exc).__name__}"
+    detail = ("database schema missing: run the migrations" if isinstance(exc, sqlalchemy.exc.ProgrammingError)
+              else "database unavailable")
+    print(f"database error on {request.url.path}: {type(exc).__name__}", flush=True)
+    return JSONResponse(status_code=503, content={"detail": detail})
+
+
 @app.middleware("http")
 async def server_timing(request, call_next):
     t0 = time.perf_counter()
@@ -250,18 +286,19 @@ def zones():
 @app.get("/health")
 def health():
     champ = STATE["current"]
+    # "database" is the last state seen, not a live check: health probes must not depend on the database
     return {"status": "ok", "model_version": champ.version, "loaded_at": champ.loaded_at,
-            "reload_error": STATE["reload_error"],
+            "reload_error": STATE["reload_error"], "database": db.state["database"],
             "logged": STATE["log"].logged, "log_dropped": STATE["log"].dropped}
 
 
-@app.post("/predict", response_model=Prediction)
-def predict(trip: Trip):
+def estimate(trip, log=True):
     champ = STATE["current"]
     frame = to_frame([trip])
     derived = add_derived(pickup_features(frame), champ.spec)
     preds = predict_derived(derived, champ)
-    STATE["log"].add(frame, preds, champ.version)
+    if log:
+        STATE["log"].add(frame, preds, champ.version)
 
     def used(col):
         v = derived[col][0] if col in derived.columns else None
@@ -270,6 +307,81 @@ def predict(trip: Trip):
     return Prediction(duration_min=round(float(preds[0]), 2), model_version=champ.version,
                       route_median_min=used("route_median"), route_band_median_min=used("route_band_median"),
                       zone_distance_km=used("zone_distance_km"))
+
+
+@app.post("/predict", response_model=Prediction)
+def predict(trip: Trip):
+    return estimate(trip)
+
+
+def local_time(dt):
+    return dt.astimezone(NYC).replace(tzinfo=None) if dt.tzinfo else dt
+
+
+def as_booking(row):
+    return Booking(booking_id=row["id"], created_at=row["created_at"], pickup_datetime=row["pickup_at"],
+                   pickup_zone=row["pickup_zone"], dropoff_zone=row["dropoff_zone"],
+                   passenger_count=row["passengers"], actual_min=row["actual_min"],
+                   prediction=Prediction(duration_min=row["predicted_min"], model_version=row["model_version"],
+                                         route_median_min=row["route_median_min"],
+                                         route_band_median_min=row["route_band_median_min"],
+                                         zone_distance_km=row["zone_distance_km"]))
+
+
+@app.post("/bookings", response_model=Booking, status_code=201)
+def create_booking(trip: Trip, response: Response,
+                   idempotency_key: str | None = Header(default=None, min_length=8, max_length=100)):
+    """Book a trip: the booking and its prediction are saved in one transaction, before the answer.
+    Sending the same Idempotency-Key again returns the first booking (200) instead of a duplicate;
+    the same key with a different trip is refused (409)."""
+    key = idempotency_key or str(uuid.uuid4())
+    pred = estimate(trip, log=False)
+    row = {"pickup_at": local_time(trip.pickup_datetime), "pickup_zone": trip.pickup_zone,
+           "dropoff_zone": trip.dropoff_zone, "passengers": trip.passenger_count}
+    with db.engine().begin() as conn:                       # one transaction: both rows or neither
+        booking_id = db.create_booking(conn, key, row, {
+            "model_version": pred.model_version, "predicted_min": pred.duration_min,
+            "route_median_min": pred.route_median_min, "route_band_median_min": pred.route_band_median_min,
+            "zone_distance_km": pred.zone_distance_km})
+        saved = db.get_booking(conn, booking_id=booking_id) if booking_id else db.get_booking(conn, key=key)
+    db.state["database"] = "ok"
+    if booking_id is None:                                   # this key was used before
+        if any(saved[k] != v for k, v in row.items()):
+            raise HTTPException(409, "this Idempotency-Key was used for a different trip")
+        response.status_code = 200
+    else:
+        STATE["log"].add(to_frame([trip]), [pred.duration_min], pred.model_version)
+    return as_booking(saved)
+
+
+@app.get("/bookings/{booking_id}", response_model=Booking)
+def read_booking(booking_id: uuid.UUID):
+    with db.engine().connect() as conn:
+        saved = db.get_booking(conn, booking_id=booking_id)
+    db.state["database"] = "ok"
+    if saved is None:
+        raise HTTPException(404, "no such booking")
+    return as_booking(saved)
+
+
+@app.post("/bookings/{booking_id}/outcome", response_model=Booking)
+def record_outcome(booking_id: uuid.UUID, outcome: Outcome):
+    """The real duration, once the trip is over. Recording it again replaces it."""
+    with db.engine().begin() as conn:
+        if not db.record_outcome(conn, booking_id, outcome.actual_min):
+            raise HTTPException(404, "no such booking")
+        saved = db.get_booking(conn, booking_id=booking_id)
+    db.state["database"] = "ok"
+    return as_booking(saved)
+
+
+@app.get("/accuracy")
+def accuracy(since: date | None = None):
+    """Live accuracy: MAE and bias in minutes, by pickup day and model, over bookings with a known outcome."""
+    with db.engine().connect() as conn:
+        rows = db.accuracy(conn, since)
+    db.state["database"] = "ok"
+    return rows
 
 
 @app.post("/predict/batch", response_model=BatchPrediction)

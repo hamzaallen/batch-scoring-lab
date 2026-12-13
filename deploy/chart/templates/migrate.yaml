@@ -1,0 +1,44 @@
+{{- if .Values.migrate.enabled }}
+# Brings the database schema up to date after each install and upgrade (alembic upgrade head).
+# A Helm hook: it runs once the release is up, waits for the database, and Helm waits for it.
+# The Job stays until the next upgrade, so its log can be read: kubectl -n <ns> logs job/<release>-migrate
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ .Release.Name }}-migrate
+  labels:
+    {{- include "bsl.labels" . | nindent 4 }}
+    app.kubernetes.io/component: migrate
+  annotations:
+    helm.sh/hook: post-install,post-upgrade
+    helm.sh/hook-delete-policy: before-hook-creation
+spec:
+  backoffLimit: 2
+  activeDeadlineSeconds: 600
+  template:
+    metadata:
+      labels:
+        {{- include "bsl.labels" . | nindent 8 }}
+        app.kubernetes.io/component: migrate
+    spec:
+      restartPolicy: Never
+      securityContext:
+        {{- include "bsl.podSecurity" . | nindent 8 }}
+      containers:
+        - name: migrate
+          image: {{ include "bsl.serveImage" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["uv", "run", "--no-sync", "python", "-u", "src/bsl/migrate.py"]
+          env:
+            {{- include "bsl.uvEnv" . | nindent 12 }}
+            {{- include "bsl.dbEnv" . | nindent 12 }}
+          securityContext:
+            {{- include "bsl.containerSecurity" . | nindent 12 }}
+          resources:
+            requests: {cpu: 50m, memory: 128Mi}
+            limits: {memory: 512Mi}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - {name: tmp, emptyDir: {}}
+{{- end }}

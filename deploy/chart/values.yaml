@@ -31,6 +31,22 @@ serve:
     requests: {cpu: 10m, memory: 64Mi}
     limits: {memory: 256Mi}
 
+database:
+  secretName: ""                    # Secret with `url` (BSL_DATABASE_URL); empty: <release>-db.
+                                    # If it does not exist, the API runs and bookings answer 503
+  pool: 5                           # connections per API pod (max 7 with overflow)
+
+postgres:                           # a PostgreSQL inside the cluster: for kind only. On AWS: RDS
+  enabled: false
+  image: postgres:18
+  storage: 1Gi
+  resources:
+    requests: {cpu: 50m, memory: 128Mi}
+    limits: {memory: 512Mi}
+
+migrate:
+  enabled: true                     # a Job after each install and upgrade: alembic upgrade head
+
 cycle:
   enabled: true
   schedule: "17 6 * * *"            # same time as the production workflow
