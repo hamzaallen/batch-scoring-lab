@@ -7,6 +7,9 @@ FEAT = Path("data/features")
 
 CAT = ["PULocationID", "DOLocationID", "VendorID", "RatecodeID"]
 NUM = ["passenger_count", "passenger_count_missing", "pickup_hour", "pickup_dow", "pickup_month"]
+# Model inputs: what a booking knows. VendorID (known once a cab is assigned) and RatecodeID ("the final
+# rate code in effect at the end of the trip") stay in the feature files for the data contract and drift.
+BOOKING = ["PULocationID", "DOLocationID", *NUM]
 TARGET = "duration_min"
 
 
