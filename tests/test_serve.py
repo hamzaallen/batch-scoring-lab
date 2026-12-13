@@ -119,3 +119,22 @@ def test_failed_reload_keeps_serving_the_old_model(client):
     health = client.get("/health").json()
     assert health["model_version"] == "v0" and "v-does-not-exist" in health["reload_error"]
     assert client.post("/predict", json=TRIP).status_code == 200
+
+
+def test_requests_are_sampled_to_parquet(client, monkeypatch):
+    monkeypatch.setattr(serve, "SAMPLE", 1.0)                 # log every trip
+    for _ in range(3):
+        client.post("/predict", json=TRIP)
+    client.post("/predict/batch", json={"trips": [TRIP] * 4})
+    serve.STATE["log"].stop()                                  # flush now
+    logged = pl.concat([pl.read_parquet(f) for f in Path("data/live").rglob("part-*.parquet")])
+    assert logged.height == 7
+    assert set(logged["model_version"]) == {"v0"} and logged["prediction"].null_count() == 0
+    assert {"PULocationID", "DOLocationID", "tpep_pickup_datetime", "logged_at"} <= set(logged.columns)
+
+
+def test_sampling_off_logs_nothing(client, monkeypatch):
+    monkeypatch.setattr(serve, "SAMPLE", 0.0)
+    client.post("/predict", json=TRIP)
+    serve.STATE["log"].stop()
+    assert not list(Path("data/live").rglob("part-*.parquet"))
