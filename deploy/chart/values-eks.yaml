@@ -10,6 +10,9 @@ serve:
     type: ClusterIP                 # reached with kubectl port-forward: no load balancer to pay for or forget
   autoscaling:
     maxReplicas: 3                  # two t3.small nodes hold three API pods at most
+  spread:
+    whenUnsatisfiable: DoNotSchedule  # a rule, not a preference: never two API pods on one node while
+    minDomains: 2                     # another can take one. With one node ready, the second pod waits
 
 postgres:
   enabled: false                    # RDS instead; its URL is in the Secret bsl-db, made by scripts/aws.sh
