@@ -127,6 +127,7 @@ src/bsl/
   db.py         PostgreSQL prediction store: bookings, predictions, outcomes
   migrate.py    schema migrations (Alembic, src/bsl/migrations), run once per deployment
   s3store.py    S3 locations (s3://bucket/prefix) and one client per process
+  replay.py     real unseen trips through the deployed API: parity, live accuracy, load
 scripts/zone_centroids.py            zone centres from the TLC shapefile (run once)
 scripts/run_cycle.sh                  local cron alternative (lock, logging)
 scripts/kind.sh                       local Kubernetes: cluster, images, chart, checks
@@ -237,9 +238,20 @@ scripts/aws.sh github      # hand the role to the release workflow
 scripts/aws.sh up          # about 15 minutes; asks before creating anything
 scripts/aws.sh status      # is a session running?
 scripts/aws.sh models      # publish a new champion; running pods pick it up within 5 minutes
+scripts/aws.sh replay      # real unseen trips through the API in the cluster (below)
 scripts/aws.sh logs        # the request log, downloaded to data/live-eks for live drift
 scripts/aws.sh down        # asks, deletes, then checks that nothing billable is left
 ```
+
+### Replay: real trips through the deployed API
+
+The checks above send made-up trips. `scripts/aws.sh replay` runs `src/bsl/replay.py` as a Job next to the API, with the batch image of the same release, and sends it real trips the champion never saw: 2,000 from the newest month in the production history, cleaned as the batch pipeline cleans them and sent with only what a booking knows. Each trip is booked, then closed with its real duration, as a driver's app would report it. The Job then answers three questions and fails if any answer is wrong:
+
+- **Parity:** the API's prediction for each trip against the batch code's, from the same bundle (state branch) the API loads from S3. A difference is train/serve skew or a different bundle.
+- **Live accuracy:** MAE from PostgreSQL's `live_accuracy` view against the batch MAE of the same trips. It also scores those trips with the vendor and the final rate code, which the monthly batch has and a booking does not, so the cost of those fields at booking time is measured on identical trips.
+- **Load:** `/predict` through the Service, a light step for latency, then a heavy one that makes the autoscaler add a pod; the script prints the autoscaler every 15 s. Each response names the pod that served it. A Service balances connections, not requests, so the callers reconnect every 10 s, as new clients would, or the added pod would get nothing.
+
+Each booking's Idempotency-Key comes from its trip, so a second replay books nothing twice. The load runs inside the cluster, on the same two small nodes as the API, so its numbers are a lower bound.
 
 ## Docker
 
