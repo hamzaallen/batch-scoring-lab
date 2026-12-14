@@ -29,6 +29,25 @@ flowchart TD
     X --> P
 ```
 
+Online, on AWS (a practice session; the batch side above runs on GitHub Actions):
+
+```mermaid
+flowchart LR
+    GH[GitHub Actions<br/>monthly cycle] --> ST[state branch<br/>models, reports]
+    GH -->|release tag, OIDC| ECR[ECR images]
+    ST -->|scripts/aws.sh models| S3M[S3 models/]
+    subgraph EKS["EKS session: two t3.small nodes"]
+        API[FastAPI pods<br/>autoscaled 2 to 3]
+        SYNC[model sync sidecar]
+        JOB[replay Job]
+    end
+    ECR --> API
+    S3M --> SYNC --> API
+    JOB -->|real trips| API
+    API -->|sampled request log| S3L[S3 live/]
+    API --> RDS[(RDS PostgreSQL<br/>bookings, outcomes,<br/>live accuracy)]
+```
+
 ## Design decisions
 
 | Decision | Why |
@@ -249,9 +268,26 @@ The checks above send made-up trips. `scripts/aws.sh replay` runs `src/bsl/repla
 
 - **Parity:** the API's prediction for each trip against the batch code's, from the same bundle (state branch) the API loads from S3. A difference is train/serve skew or a different bundle.
 - **Live accuracy:** MAE from PostgreSQL's `live_accuracy` view against the batch MAE of the same trips. It also scores those trips with the vendor and the final rate code, which the monthly batch has and a booking does not, so the cost of those fields at booking time is measured on identical trips.
-- **Load:** `/predict` through the Service, a light step for latency, then a heavy one that makes the autoscaler add a pod; the script prints the autoscaler every 15 s. Each response names the pod that served it. A Service balances connections, not requests, so the callers reconnect every 10 s, as new clients would, or the added pod would get nothing.
+- **Load:** `/predict` through the Service, a light step for latency, then a heavy one meant to make the autoscaler add a pod; the script prints the autoscaler every 15 s. Each response names the pod that served it. A Service balances connections, not requests, so the callers reconnect every 10 s, as new clients would, or the added pod would get nothing.
 
 Each booking's Idempotency-Key comes from its trip, so a second replay books nothing twice. The load runs inside the cluster, on the same two small nodes as the API, so its numbers are a lower bound.
+
+**Results** (14 December 2026, release `v0.23.0`, champion `v202501w12`, 2,000 trips from October 2026):
+
+| Check | Result |
+|---|---|
+| Parity, API against batch code | 0 of 2,000 predictions differ |
+| Live accuracy (PostgreSQL) | MAE 6.99 min, bias −1.61: the batch figures for the same trips |
+| Same trips with the vendor and the final rate code | MAE 6.89 min: the fields a booking lacks cost 0.10 min |
+| Whole month, production batch | MAE 6.88 min: the sample is representative |
+| Load, 4 callers, 60 s | 224 predictions/s, p50 16 ms, p95 33 ms, p99 46 ms, 0 errors |
+| Load, 32 callers, 240 s | 205 predictions/s, p50 153 ms, p95 236 ms, p99 315 ms, 0 errors |
+
+The bias is negative by design: the model predicts the median duration, and durations are skewed to the right, so the mean error falls below zero.
+
+Two API pods top out near 220 predictions a second. With 32 callers the extra requests only wait: 32 callers at 205 per second is 156 ms each, the measured p50, and the time inside the API rose from 11 to 120 ms. The autoscaler asked for a third pod one minute into the run, but the scheduler could not place it: "0/2 nodes are available: 2 Insufficient memory". Placement goes by requests, not by use. Two `t3.small` nodes held the two API pods (512 Mi each), the system pods and the replay Job (384 Mi), with no room left for a third API pod. It started the moment the Job ended, 4.5 minutes later, too late for the load, and the autoscaler removed it 5 minutes after that. On a real cluster the fix is room to grow (a third node, or a node autoscaler such as Karpenter) and a load generator that does not share the API's nodes.
+
+A replay session, from `up` to `down`, takes about 45 minutes and costs about $0.15. Deleting usually takes 10–15 minutes, but once the managed node group alone took 74 minutes; `down` waits, then lists anything left that costs money.
 
 ## Docker
 
@@ -282,5 +318,6 @@ Gitflow: `feature/*` into `develop`, `release/*` into `main` with a tag, back-me
 - Linting (ruff) in CI
 - Drift reference: previous month or same month last year, instead of the champion's training month
 - Promotion on decay: deferred, since retraining alone could not fix the 2025–2026 decay
+- Room to scale on EKS: a third node or a node autoscaler, so the autoscaler's extra API pod can be placed under load
 
 Data: [NYC TLC Trip Record Data](https://www.nyc.gov/site/tlc/about/tlc-trip-record-data.page).
