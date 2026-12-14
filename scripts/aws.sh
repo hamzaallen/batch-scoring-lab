@@ -13,6 +13,7 @@
 #   scripts/aws.sh up        create a session (asks first), deploy the chart from ECR, run the checks
 #   scripts/aws.sh deploy    deploy the chart again, e.g. after a release, and run the checks
 #   scripts/aws.sh check     the checks alone
+#   scripts/aws.sh replay    real unseen trips through the API in the cluster: parity, live accuracy, load
 #   scripts/aws.sh down      delete the session (asks first), then look for anything left that costs
 #   scripts/aws.sh status    is a session running, and is anything billable left
 # Account numbers are masked in everything this script prints.
@@ -272,6 +273,85 @@ check() {
     return "$rc"
 }
 
+replay() {   # src/bsl/replay.py as a Job next to the API: real trips the model never saw, then load
+    local image job=bsl-replay t0 now last=0 line prev="" state="" rc=0
+    aws eks update-kubeconfig --name bsl --region "$REGION" --alias "$CTX" >/dev/null
+    image=$(k get deploy bsl-serve -o jsonpath='{.spec.template.spec.containers[?(@.name=="serve")].image}')
+    image=${image/:serve-/:}          # the batch image of the running release: it has the batch code to compare with
+    k delete job "$job" --ignore-not-found --wait=true >/dev/null
+    k apply -f - >/dev/null <<EOF
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: $job
+  labels: {app.kubernetes.io/name: bsl, app.kubernetes.io/component: replay}
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 2400
+  ttlSecondsAfterFinished: 3600
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: bsl, app.kubernetes.io/component: replay}
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false   # it talks to the API over HTTP only, never to Kubernetes or AWS
+      securityContext: {runAsNonRoot: true, runAsUser: 1000, runAsGroup: 1000, fsGroup: 1000,
+                        seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: replay
+          image: $image
+          command: ["uv", "run", "--no-sync", "python", "-u", "src/bsl/replay.py"]
+          args: ["--url", "http://bsl-serve", "--month", "${REPLAY_MONTH:-latest}",
+                 "--trips", "${REPLAY_TRIPS:-2000}", "--load", "${REPLAY_LOAD:-4:60,32:240}"]
+          env:
+            - {name: HOME, value: /tmp}
+            - {name: UV_CACHE_DIR, value: /tmp/uv-cache}
+            - {name: BSL_REPO, value: "$REPO"}
+            - {name: BSL_STATE_BRANCH, value: state}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true,
+                            capabilities: {drop: ["ALL"]}}
+          resources:
+            requests: {cpu: 250m, memory: 384Mi}
+            limits: {memory: 1Gi}
+          volumeMounts:
+            - {name: models, mountPath: /app/models}
+            - {name: data, mountPath: /app/data}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - {name: models, emptyDir: {}}
+        - {name: data, emptyDir: {sizeLimit: 2Gi}}
+        - {name: tmp, emptyDir: {}}
+EOF
+    echo "== replay Job: $(mask <<<"$image")"
+    echo "   about 10 minutes: state and a month of TLC data, 2,000 bookings, then 5 minutes of load."
+    echo "   The autoscaler, every 15 s while it runs (a line when something changes, or each minute):"
+    printf '   %6s  %-9s  %-8s  %-6s  %s\n' time job "API pods" ready "CPU of request (a pod is added above 70%)"
+    t0=$(date +%s)
+    while :; do
+        now=$(( $(date +%s) - t0 ))
+        state=$(k get job "$job" -o jsonpath='{.status.succeeded}/{.status.failed}' 2>/dev/null || true)
+        line=$(printf '%-9s  %-8s  %-6s  %s%%' \
+            "$(k get pods -l job-name="$job" -o jsonpath='{.items[0].status.phase}' 2>/dev/null || true)" \
+            "$(k get hpa bsl-serve -o jsonpath='{.status.currentReplicas}->{.status.desiredReplicas}' 2>/dev/null || true)" \
+            "$(k get deploy bsl-serve -o jsonpath='{.status.readyReplicas}' 2>/dev/null || true)" \
+            "$(k get hpa bsl-serve -o jsonpath='{.status.currentMetrics[0].resource.current.averageUtilization}' 2>/dev/null || true)")
+        if [ "$line" != "$prev" ] || [ $(( now - last )) -ge 60 ]; then
+            printf '   %3d:%02d  %s\n' $(( now / 60 )) $(( now % 60 )) "$line"
+            prev=$line last=$now
+        fi
+        [ "$state" != "/" ] && break
+        if [ "$now" -gt 2460 ]; then echo "   still running after 41 minutes: stopping it"; rc=1; break; fi
+        sleep 15
+    done
+    echo "== replay report"
+    k logs "job/$job" --tail=-1 2>&1 | grep -v '^skip ' | mask || true
+    echo "== API pods per node after the load"
+    spread || true
+    [ "$(k get job "$job" -o jsonpath='{.status.succeeded}' 2>/dev/null)" = 1 ] || rc=1
+    [ "$rc" -eq 0 ] || echo "== the replay Job did not succeed: its report is above"
+    return "$rc"
+}
+
 leftovers() {   # what is still in this region that costs money; 0 if nothing
     local eks rds ec2 alb clb vol nat eip
     count() { local v; v=$("$@" --region "$REGION" --output text 2>/dev/null) || v="?"; echo "${v:-0}"; }
@@ -361,11 +441,14 @@ case "${1:-}" in
     check)
         session_up || { echo "no session running: scripts/aws.sh up"; exit 1; }
         check ;;
+    replay)
+        session_up || { echo "no session running: scripts/aws.sh up"; exit 1; }
+        replay ;;
     down)
         down ;;
     status)
         if session_up; then echo "a practice session is running (about \$0.20 an hour): scripts/aws.sh down ends it"
         else echo "no practice session running"; fi
         leftovers || true ;;
-    *) sed -n '2,18p' "$0"; exit 1 ;;
+    *) sed -n '2,19p' "$0"; exit 1 ;;
 esac

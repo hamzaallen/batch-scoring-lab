@@ -24,7 +24,7 @@ random.seed(42)
 def trip():
     return {"pickup_datetime": f"2026-11-{random.randint(2, 27):02d}T{random.randint(0, 23):02d}:{random.randint(0, 59):02d}:00",
             "pickup_zone": random.choice(ZONES), "dropoff_zone": random.choice(ZONES),
-            "vendor_id": random.choice([1, 2]), "ratecode_id": 1, "passenger_count": random.choice([1, 1, 2, None])}
+            "passenger_count": random.choice([1, 1, 2, None])}           # what a booking knows
 
 
 def post(path, payload):

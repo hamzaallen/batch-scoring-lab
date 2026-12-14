@@ -40,6 +40,7 @@ NYC = ZoneInfo("America/New_York")      # TLC timestamps are naive New York loca
 RELOAD_SECONDS = float(os.environ.get("BSL_RELOAD_SECONDS", "60"))
 SAMPLE = float(os.environ.get("BSL_LOG_SAMPLE", "0.1"))   # share of trips logged for monitoring
 LOG_TO = os.environ.get("BSL_LOG_DIR", "data/live")     # a folder, or s3://bucket/prefix (on EKS)
+SERVED_BY = socket.gethostname()
 THREADS = ThreadpoolController()        # created once; limiting per call costs ~10 us
 STATE = {"reload_error": None}
 
@@ -270,6 +271,7 @@ async def server_timing(request, call_next):
     t0 = time.perf_counter()
     response = await call_next(request)
     response.headers["x-process-time-ms"] = f"{(time.perf_counter() - t0) * 1000:.2f}"   # server-side time only
+    response.headers["x-served-by"] = SERVED_BY             # the pod: shows how a Service spreads the load
     return response
 
 
