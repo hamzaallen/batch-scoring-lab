@@ -45,6 +45,20 @@ spec:
       {{- end }}
     spec:
       serviceAccountName: {{ .Release.Name }}-serve
+      {{- with .Values.serve.spread }}
+      topologySpreadConstraints:      # API pods on different nodes: one node failing leaves the API up
+        - topologyKey: kubernetes.io/hostname
+          maxSkew: {{ .maxSkew }}
+          whenUnsatisfiable: {{ .whenUnsatisfiable }}
+          {{- with .minDomains }}
+          minDomains: {{ . }}
+          {{- end }}
+          matchLabelKeys: ["pod-template-hash"]   # count this revision's pods only, so rollouts spread too
+          labelSelector:
+            matchLabels:
+              {{- include "bsl.selector" $ | nindent 14 }}
+              app.kubernetes.io/component: serve
+      {{- end }}
       securityContext:
         {{- include "bsl.podSecurity" . | nindent 8 }}
       terminationGracePeriodSeconds: 30

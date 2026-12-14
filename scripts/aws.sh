@@ -101,6 +101,25 @@ publish_models() {   # the state branch's models -> s3://<bucket>/models/: bundl
     rm -rf "$tmp"
 }
 
+addons() {   # the EKS add-ons the chart relies on, each ACTIVE; Terraform adds any that are missing
+    local a s rc=0
+    for a in eks-pod-identity-agent metrics-server; do
+        s=$(aws eks describe-addon --cluster-name bsl --addon-name "$a" --region "$REGION" \
+            --query addon.status --output text 2>/dev/null) || s=MISSING
+        printf '  %-24s %s\n' "$a" "$s"
+        [ "$s" = ACTIVE ] || rc=1
+    done
+    return "$rc"
+}
+
+spread() {   # which nodes the API's pods run on: more than one, or a node failure takes the API down
+    local placed
+    placed=$(k get pods -l app.kubernetes.io/component=serve --no-headers \
+        -o custom-columns=NODE:.spec.nodeName,GONE:.metadata.deletionTimestamp | awk '$2 == "<none>" {print $1}' | sort | uniq -c)
+    echo "$placed"
+    [ "$(grep -c . <<<"$placed")" -ge 2 ] || { echo "FAIL: every API pod is on the same node"; return 1; }
+}
+
 log_objects() {   # request-log files written today (UTC)
     # shellcheck disable=SC2016  # backticks are JMESPath literals, not shell
     aws s3api list-objects-v2 --bucket "$1" --prefix "live/date=$(date -u +%F)/" \
@@ -122,6 +141,11 @@ deploy() {
     endpoint=$(tf cluster output -raw db_endpoint)
     secret=$(tf cluster output -raw db_secret_arn)
     aws eks update-kubeconfig --name bsl --region "$REGION" --alias "$CTX" >/dev/null
+    echo "== EKS add-ons the chart needs"
+    if ! addons; then
+        echo "an add-on is missing or not ready, so the API could not start: scripts/aws.sh up lets Terraform finish the session"
+        return 1
+    fi
     kubectl --context "$CTX" create namespace bsl --dry-run=client -o yaml | kubectl --context "$CTX" apply -f - >/dev/null
     # RDS keeps the password in Secrets Manager. It reaches the cluster as the Secret bsl-db through this
     # script's memory only: no file, no command line, never Terraform's state.
@@ -225,6 +249,10 @@ check() {
         -o jsonpath='{range .items[*].spec.containers[*]}{.image}{"\n"}{end}' | sort -u | mask
     echo "== migrations on RDS"
     k logs job/bsl-migrate --tail=3
+    echo "== EKS add-ons"
+    addons || rc=1
+    echo "== API pods per node"
+    spread || rc=1
     echo "== Pod Identity: the API's ServiceAccount has an IAM role, and no keys"
     aws eks list-pod-identity-associations --cluster-name bsl --region "$REGION" \
         --query 'associations[].[namespace, serviceAccount]' --output text

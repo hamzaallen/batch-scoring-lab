@@ -16,6 +16,10 @@ serve:
   reloadSeconds: 60                 # how often the API looks for a new champion
   syncSeconds: 300                  # how often the sidecar checks the state branch
   logSample: "0.1"                  # share of requests logged for live drift
+  spread:                           # API pods on different nodes, so one node failing leaves the API up
+    maxSkew: 1
+    whenUnsatisfiable: ScheduleAnyway  # a preference: a one-node cluster (kind) still runs every pod
+    minDomains: null                # EKS sets 2: a second pod waits for a second node instead of sharing one
   modelsFrom: ""                    # empty: the state branch on GitHub. On EKS: s3://<bucket>/models
   requestLog: ""                    # empty: a folder in the pod, lost with it. On EKS: s3://<bucket>/live
   podAnnotations: {}
