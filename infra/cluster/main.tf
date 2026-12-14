@@ -2,9 +2,16 @@
 # `scripts/aws.sh up` creates it and `scripts/aws.sh down` deletes it. No NAT gateway and no load
 # balancer: the nodes reach the internet from public subnets, and the API is reached through
 # `kubectl port-forward`. The database sits in private subnets, reachable from the cluster only.
+# The API's pods reach the models bucket of infra/base through EKS Pod Identity: no keys.
 
 data "aws_availability_zones" "available" {
   state = "available"
+}
+
+data "aws_caller_identity" "me" {}
+
+data "aws_s3_bucket" "models" { # made by infra/base, which outlives every session
+  bucket = "bsl-models-${data.aws_caller_identity.me.account_id}"
 }
 
 locals {
@@ -57,6 +64,16 @@ resource "aws_route_table_association" "public" {
   count          = 2
   subnet_id      = aws_subnet.public[count.index].id
   route_table_id = aws_route_table.public.id
+}
+
+# S3 traffic from the nodes stays on the AWS network instead of crossing the internet gateway.
+# A gateway endpoint is free: it is a route in the route table, not a machine.
+resource "aws_vpc_endpoint" "s3" {
+  vpc_id            = aws_vpc.this.id
+  service_name      = "com.amazonaws.${var.region}.s3"
+  vpc_endpoint_type = "Gateway"
+  route_table_ids   = [aws_route_table.public.id]
+  tags              = { Name = "${local.name}-s3" }
 }
 
 # ---------------------------------------------------------------------------------------------
@@ -151,6 +168,91 @@ resource "aws_eks_addon" "metrics_server" { # CPU metrics for the HorizontalPodA
   cluster_name = aws_eks_cluster.this.name
   addon_name   = "metrics-server"
   depends_on   = [aws_eks_node_group.default]
+}
+
+# ---------------------------------------------------------------------------------------------
+# EKS Pod Identity: AWS credentials for one ServiceAccount, without keys. An agent on each node
+# (this add-on) trades the pod's ServiceAccount token for short-lived credentials of the role that
+# the association names. The node role may ask for them (AmazonEKSWorkerNodePolicy); only pods
+# running as bsl/bsl-serve get this role.
+# ---------------------------------------------------------------------------------------------
+resource "aws_eks_addon" "pod_identity" {
+  cluster_name = aws_eks_cluster.this.name
+  addon_name   = "eks-pod-identity-agent"
+  depends_on   = [aws_eks_node_group.default]
+}
+
+locals {
+  serve_namespace       = "bsl"
+  serve_service_account = "bsl-serve" # the chart's <release>-serve, release bsl
+}
+
+data "aws_iam_policy_document" "serve_trust" {
+  statement {
+    actions = ["sts:AssumeRole", "sts:TagSession"]
+    principals {
+      type        = "Service"
+      identifiers = ["pods.eks.amazonaws.com"]
+    }
+    # Pod Identity tags each session with the pod's namespace and ServiceAccount: the role trusts
+    # only those, even if another association pointed at it by mistake
+    condition {
+      test     = "StringEquals"
+      variable = "aws:RequestTag/kubernetes-namespace"
+      values   = [local.serve_namespace]
+    }
+    condition {
+      test     = "StringEquals"
+      variable = "aws:RequestTag/kubernetes-service-account"
+      values   = [local.serve_service_account]
+    }
+  }
+}
+
+resource "aws_iam_role" "serve" {
+  name               = "${local.name}-serve"
+  description        = "The API's pods (EKS Pod Identity): read the models, write the request log"
+  assume_role_policy = data.aws_iam_policy_document.serve_trust.json
+}
+
+# least privilege: list and read under models/, add objects under live/; nothing else. The API
+# cannot overwrite a model, delete anything, or read the request log back.
+data "aws_iam_policy_document" "serve" {
+  statement {
+    sid       = "ListModels"
+    actions   = ["s3:ListBucket"]
+    resources = [data.aws_s3_bucket.models.arn]
+    condition {
+      test     = "StringLike"
+      variable = "s3:prefix"
+      values   = ["models/*"]
+    }
+  }
+
+  statement {
+    sid       = "ReadModels"
+    actions   = ["s3:GetObject"]
+    resources = ["${data.aws_s3_bucket.models.arn}/models/*"]
+  }
+
+  statement {
+    sid       = "WriteRequestLog"
+    actions   = ["s3:PutObject"]
+    resources = ["${data.aws_s3_bucket.models.arn}/live/*"]
+  }
+}
+
+resource "aws_iam_role_policy" "serve" {
+  name   = "models-and-request-log"
+  role   = aws_iam_role.serve.id
+  policy = data.aws_iam_policy_document.serve.json
+}
+
+resource "aws_eks_pod_identity_association" "serve" {
+  cluster_name    = aws_eks_cluster.this.name
+  namespace       = local.serve_namespace
+  service_account = local.serve_service_account
+  role_arn        = aws_iam_role.serve.arn
 }
 
 # ---------------------------------------------------------------------------------------------

@@ -1,3 +1,4 @@
+import io
 from pathlib import Path
 
 import pytest
@@ -164,3 +165,17 @@ def test_sampling_off_logs_nothing(client, monkeypatch):
     client.post("/predict", json=TRIP)
     serve.STATE["log"].stop()
     assert not list(Path("data/live").rglob("part-*.parquet"))
+
+
+def test_requests_are_logged_to_s3(client, monkeypatch, s3_bucket):
+    monkeypatch.setattr(serve, "SAMPLE", 1.0)
+    monkeypatch.setattr(serve, "LOG_TO", "s3://bsl-test/live")
+    client.post("/predict", json=TRIP)
+    client.post("/predict/batch", json={"trips": [TRIP] * 2})
+    assert client.get("/health").json()["log_to"] == "s3"
+    serve.STATE["log"].stop()                                  # flush now
+    keys = [o["Key"] for o in s3_bucket.list_objects_v2(Bucket="bsl-test", Prefix="live/")["Contents"]]
+    assert len(keys) == 1 and keys[0].startswith("live/date=") and keys[0].endswith(".parquet")
+    logged = pl.read_parquet(io.BytesIO(s3_bucket.get_object(Bucket="bsl-test", Key=keys[0])["Body"].read()))
+    assert logged.height == 3 and set(logged["model_version"]) == {"v0"}
+    assert serve.STATE["log"].logged == 3 and serve.STATE["log"].dropped == 0

@@ -1,6 +1,6 @@
 [project]
 name = "batch-scoring-lab"
-version = "0.21.0"
+version = "0.22.0"
 description = "Monthly batch ML pipeline for NYC taxi trip duration: data contracts, drift monitoring, champion/challenger retraining"
 readme = "README.md"
 authors = [
@@ -9,6 +9,7 @@ authors = [
 requires-python = ">=3.11"
 dependencies = [
     "alembic>=1.20.1",
+    "boto3>=1.44.23",
     "fastapi>=0.168.0",
     "polars>=2.2.0",
     "psycopg[binary]>=3.3.10",
@@ -24,6 +25,7 @@ dependencies = [
 [dependency-groups]
 dev = [
     "httpx2>=2.18.1",
+    "moto[s3]>=5.2.7",
     "pytest>=9.2.0",
 ]
 

@@ -9,8 +9,10 @@ Run from a folder that holds models/:  uvicorn --app-dir src/bsl serve:app
 """
 import asyncio
 import functools
+import io
 import os
 import queue
+import socket
 import threading
 import time
 import uuid
@@ -29,6 +31,7 @@ from pydantic import BaseModel, Field
 from threadpoolctl import ThreadpoolController
 
 import db
+import s3store
 from features import pickup_features, to_matrix
 from score import add_derived, load_bundle
 
@@ -36,7 +39,7 @@ MODELS = Path("models")
 NYC = ZoneInfo("America/New_York")      # TLC timestamps are naive New York local time
 RELOAD_SECONDS = float(os.environ.get("BSL_RELOAD_SECONDS", "60"))
 SAMPLE = float(os.environ.get("BSL_LOG_SAMPLE", "0.1"))   # share of trips logged for monitoring
-LOG_DIR = Path(os.environ.get("BSL_LOG_DIR", "data/live"))
+LOG_TO = os.environ.get("BSL_LOG_DIR", "data/live")     # a folder, or s3://bucket/prefix (on EKS)
 THREADS = ThreadpoolController()        # created once; limiting per call costs ~10 us
 STATE = {"reload_error": None}
 
@@ -96,7 +99,8 @@ class BatchPrediction(BaseModel):
 class RequestLog:
     """Sampled request log for drift monitoring.
     Requests only enqueue (never block: if the queue is full the rows are counted as dropped);
-    a background thread writes Parquet by day, one file per flush, renamed into place atomically."""
+    a background thread writes Parquet by day, one file per flush: to a folder, renamed into place
+    atomically, or to S3, where an object appears whole or not at all."""
 
     def __init__(self, flush_rows=1000, flush_seconds=30, max_queue=10_000):
         self.q = queue.Queue(maxsize=max_queue)
@@ -145,12 +149,20 @@ class RequestLog:
 
     def _write(self, df):
         try:
-            d = LOG_DIR / f"date={datetime.now(timezone.utc).date().isoformat()}"
-            d.mkdir(parents=True, exist_ok=True)
-            name = f"part-{os.getpid()}-{time.time_ns()}.parquet"   # one writer per file: safe with many workers
-            tmp = d / f".{name}.tmp"
-            df.write_parquet(tmp)
-            tmp.rename(d / name)                                     # readers never see half a file
+            day = f"date={datetime.now(timezone.utc).date().isoformat()}"
+            # one writer per file: safe with many workers and many pods
+            name = f"part-{socket.gethostname()}-{os.getpid()}-{time.time_ns()}.parquet"
+            if s3store.is_s3(LOG_TO):
+                buf = io.BytesIO()
+                df.write_parquet(buf)
+                bucket, prefix = s3store.split(LOG_TO)
+                s3store.client().put_object(Bucket=bucket, Key=s3store.key(prefix, day, name), Body=buf.getvalue())
+            else:
+                d = Path(LOG_TO) / day
+                d.mkdir(parents=True, exist_ok=True)
+                tmp = d / f".{name}.tmp"
+                df.write_parquet(tmp)
+                tmp.rename(d / name)                                 # readers never see half a file
             self.logged += df.height
         except Exception as e:                                       # logging must never take the service down
             self.dropped += df.height
@@ -289,7 +301,8 @@ def health():
     # "database" is the last state seen, not a live check: health probes must not depend on the database
     return {"status": "ok", "model_version": champ.version, "loaded_at": champ.loaded_at,
             "reload_error": STATE["reload_error"], "database": db.state["database"],
-            "logged": STATE["log"].logged, "log_dropped": STATE["log"].dropped}
+            "logged": STATE["log"].logged, "log_dropped": STATE["log"].dropped,
+            "log_to": "s3" if s3store.is_s3(LOG_TO) else "folder"}
 
 
 def estimate(trip, log=True):
