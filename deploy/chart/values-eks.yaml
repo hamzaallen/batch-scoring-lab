@@ -1,4 +1,6 @@
-# On EKS (a practice session from scripts/aws.sh up): images from ECR, the database on RDS.
+# On EKS (a practice session from scripts/aws.sh up): images from ECR, the database on RDS, models
+# and the request log in S3. scripts/aws.sh deploy sets what holds the account number:
+#   image.repository, serve.modelsFrom, serve.requestLog and aws.region.
 image:
   repository: ""                    # set by scripts/aws.sh deploy: <account>.dkr.ecr.<region>.amazonaws.com/batch-scoring-lab
   pullPolicy: IfNotPresent

@@ -5,8 +5,8 @@ locals {
 }
 
 # ---------------------------------------------------------------------------------------------
-# Models bucket: model bundles now, scores and request logs later (C5). Private, versioned,
-# encrypted; old versions expire after 30 days.
+# Models bucket: model bundles (models/) and the API's request log (live/). Private, versioned,
+# encrypted; old versions expire after 30 days, request logs after 90.
 # ---------------------------------------------------------------------------------------------
 resource "aws_s3_bucket" "models" {
   bucket        = "bsl-models-${data.aws_caller_identity.me.account_id}"
@@ -48,6 +48,17 @@ resource "aws_s3_bucket_lifecycle_configuration" "models" {
     }
     abort_incomplete_multipart_upload {
       days_after_initiation = 7
+    }
+  }
+
+  rule {
+    id     = "expire-request-logs"
+    status = "Enabled"
+    filter {
+      prefix = "live/"
+    }
+    expiration {
+      days = 90
     }
   }
 }

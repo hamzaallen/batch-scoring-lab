@@ -1,6 +1,18 @@
 # The online API. Each pod has two containers sharing a models/ folder:
-#   sync  - native sidecar: copies new bundles from the state branch (compose's `sync` service)
+#   sync  - native sidecar: copies new bundles from the state branch, or from S3 on EKS
 #   serve - FastAPI; starts only once sync has a champion, hot-reloads when the pointer moves
+#
+# The pods run as the ServiceAccount <release>-serve. On EKS, a Pod Identity association
+# (infra/cluster) gives exactly this ServiceAccount in this namespace an IAM role: read the models,
+# write the request log. On kind it is an ordinary ServiceAccount with no AWS access.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ .Release.Name }}-serve
+  labels:
+    {{- include "bsl.labels" . | nindent 4 }}
+    app.kubernetes.io/component: serve
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -32,6 +44,7 @@ spec:
         {{- toYaml . | nindent 8 }}
       {{- end }}
     spec:
+      serviceAccountName: {{ .Release.Name }}-serve
       securityContext:
         {{- include "bsl.podSecurity" . | nindent 8 }}
       terminationGracePeriodSeconds: 30
@@ -46,6 +59,14 @@ spec:
             {{- include "bsl.githubToken" . | nindent 12 }}
             - name: BSL_SYNC_SECONDS
               value: {{ .Values.serve.syncSeconds | quote }}
+            {{- with .Values.serve.modelsFrom }}
+            - name: BSL_MODELS_SOURCE     # S3 on EKS; otherwise the state branch on GitHub
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .Values.aws.region }}
+            - name: AWS_REGION
+              value: {{ . | quote }}
+            {{- end }}
           startupProbe:               # serve starts only once a champion has been copied
             exec:
               command: ["test", "-f", "/app/models/CHAMPION"]
@@ -70,6 +91,14 @@ spec:
               value: {{ .Values.serve.reloadSeconds | quote }}
             - name: BSL_LOG_SAMPLE
               value: {{ .Values.serve.logSample | quote }}
+            {{- with .Values.serve.requestLog }}
+            - name: BSL_LOG_DIR           # S3 on EKS; otherwise the folder below, lost with the pod
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .Values.aws.region }}
+            - name: AWS_REGION
+              value: {{ . | quote }}
+            {{- end }}
             {{- include "bsl.dbEnv" . | nindent 12 }}
             - name: BSL_DB_POOL
               value: {{ .Values.database.pool | quote }}

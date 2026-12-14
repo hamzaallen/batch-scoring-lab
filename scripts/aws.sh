@@ -6,6 +6,8 @@
 #   scripts/aws.sh github    give the release workflow its AWS role (a repository secret)
 #   scripts/aws.sh outputs   bucket, registry and role names
 #   scripts/aws.sh images    what the registry holds: tags (or untagged), kind, size
+#   scripts/aws.sh models    publish the state branch's models to the bucket (the champion pointer last)
+#   scripts/aws.sh logs      download the API's request log from the bucket to data/live-eks
 #   scripts/aws.sh destroy   delete what infra/base created (asks first); the state bucket stays
 # Practice sessions (infra/cluster: network, EKS, RDS; about $0.20 an hour while up):
 #   scripts/aws.sh up        create a session (asks first), deploy the chart from ECR, run the checks
@@ -84,6 +86,27 @@ base_vars() {
     BASE_VARS=(-var "region=$REGION" -var "github_repo=$REPO" -var "github_sub_prefix=$sp")
 }
 
+models_bucket() { init_base; tf base output -raw models_bucket; }
+
+publish_models() {   # the state branch's models -> s3://<bucket>/models/: bundles first, the pointer last
+    local bucket=$1 tmp
+    tmp=$(mktemp -d)
+    echo "== models: from the state branch on GitHub to S3"
+    BSL_MODELS="$tmp/models" BSL_SYNC_SECONDS=0 BSL_MODELS_SOURCE='' uv run --quiet python src/bsl/sync_models.py
+    if [ ! -f "$tmp/models/CHAMPION" ]; then echo "could not fetch the models from GitHub"; rm -rf "$tmp"; return 1; fi
+    # bundles never change, so a file of the same size is already there
+    aws s3 sync "$tmp/models/" "s3://$bucket/models/" --exclude CHAMPION --exclude '.*' --size-only --only-show-errors | mask
+    aws s3 cp "$tmp/models/CHAMPION" "s3://$bucket/models/CHAMPION" --only-show-errors | mask
+    echo "s3://<bucket>/models: $(find "$tmp/models" -mindepth 1 -maxdepth 1 -type d | wc -l) bundles, champion $(cat "$tmp/models/CHAMPION")"
+    rm -rf "$tmp"
+}
+
+log_objects() {   # request-log files written today (UTC)
+    # shellcheck disable=SC2016  # backticks are JMESPath literals, not shell
+    aws s3api list-objects-v2 --bucket "$1" --prefix "live/date=$(date -u +%F)/" \
+        --query 'length(Contents || `[]`)' --output text
+}
+
 # ---------------------------------------------------------------------------------------------
 # Practice sessions
 # ---------------------------------------------------------------------------------------------
@@ -92,9 +115,10 @@ session_up() {
 }
 
 deploy() {
-    local ecr endpoint secret
+    local ecr endpoint secret bucket
     init_stack base; init_stack cluster
     ecr=$(tf base output -raw ecr_repository_url)
+    bucket=$(tf base output -raw models_bucket)
     endpoint=$(tf cluster output -raw db_endpoint)
     secret=$(tf cluster output -raw db_secret_arn)
     aws eks update-kubeconfig --name bsl --region "$REGION" --alias "$CTX" >/dev/null
@@ -107,9 +131,17 @@ s = json.load(sys.stdin)
 sys.stdout.write("postgresql+psycopg://%s:%s@%s:5432/bsl?sslmode=require"
                  % (s["username"], urllib.parse.quote(s["password"], safe=""), sys.argv[1]))' "$endpoint" \
         | k create secret generic bsl-db --from-file=url=/dev/stdin --dry-run=client -o yaml | k apply -f - >/dev/null
-    echo "== deploy the chart: images from ECR, database on RDS"
-    helm upgrade --install bsl deploy/chart --kube-context "$CTX" -n bsl \
-        -f deploy/chart/values-eks.yaml --set image.repository="$ecr" --wait --timeout 15m | mask
+    publish_models "$bucket"
+    echo "== deploy the chart: images from ECR, database on RDS, models and request log in S3"
+    if ! helm upgrade --install bsl deploy/chart --kube-context "$CTX" -n bsl \
+        -f deploy/chart/values-eks.yaml --set image.repository="$ecr" --set aws.region="$REGION" \
+        --set serve.modelsFrom="s3://$bucket/models" --set serve.requestLog="s3://$bucket/live" \
+        --wait --timeout 15m | mask; then
+        echo "the API did not become ready. Its pods, and what the model sync says:"
+        k get pods | mask || true
+        k logs deploy/bsl-serve -c sync --tail=5 2>&1 | mask || true
+        return 1
+    fi
 }
 
 requests() {   # $1: the API's address. Explicit checks: errexit does not apply in a function called with ||
@@ -136,8 +168,53 @@ requests() {   # $1: the API's address. Explicit checks: errexit does not apply 
     rm -rf "$tmp"
 }
 
+permissions() {   # run inside an API pod, with the pod's own credentials
+    k exec -i deploy/bsl-serve -c serve -- uv run --no-sync python - <<'PY' | mask
+import os, sys
+import boto3, botocore.exceptions
+via = os.environ.get("AWS_CONTAINER_CREDENTIALS_FULL_URI")
+keys = "AWS_ACCESS_KEY_ID" in os.environ
+print(f"  credentials from      {via or 'NOT Pod Identity'}{'   (and keys in the environment!)' if keys else ''}")
+print(f"  identity              {boto3.client('sts').get_caller_identity()['Arn']}")
+bucket = os.environ["BSL_LOG_DIR"].split("/")[2]
+s3, ok = boto3.client("s3"), bool(via) and not keys
+def attempt(what, call, expected):
+    global ok
+    try:
+        call(); got = "allowed"
+    except botocore.exceptions.ClientError as e:
+        if e.response["Error"]["Code"] not in ("AccessDenied", "403"): raise
+        got = "denied"
+    ok &= got == expected
+    print(f"  {what:22}{got}{'' if got == expected else '   <- expected ' + expected}")
+probe = f"_checks/{os.environ.get('HOSTNAME', 'pod')}"
+attempt("read a model", lambda: s3.get_object(Bucket=bucket, Key="models/CHAMPION"), "allowed")
+attempt("add to the log", lambda: s3.put_object(Bucket=bucket, Key=f"live/{probe}", Body=b"check"), "allowed")
+attempt("write a model", lambda: s3.put_object(Bucket=bucket, Key=f"models/{probe}", Body=b"check"), "denied")
+attempt("read the log back", lambda: s3.list_objects_v2(Bucket=bucket, Prefix="live/"), "denied")
+attempt("delete an object", lambda: s3.delete_object(Bucket=bucket, Key=f"live/{probe}"), "denied")
+sys.exit(0 if ok else 1)
+PY
+    return "${PIPESTATUS[0]}"
+}
+
+request_log() {   # $1: the API's address, $2: the bucket
+    local before now batch
+    before=$(log_objects "$2")
+    batch=$(python3 -c 'import json, sys; print(json.dumps({"trips": [json.loads(sys.argv[1])] * 100}))' "$TRIP")
+    curl -fsS -o /dev/null -X POST "$1/predict/batch" -H 'content-type: application/json' -d "$batch" || return 1
+    for _ in $(seq 1 20); do
+        now=$(log_objects "$2")
+        if [ "$now" -gt "$before" ]; then echo "a new request-log file in S3 (today: $now)"; return 0; fi
+        sleep 3
+    done
+    echo "FAIL: no new request-log file in S3 after a minute"; k logs deploy/bsl-serve -c serve --tail=5; return 1
+}
+
 check() {
-    local pf rc=0
+    local pf bucket rc=0
+    init_base
+    bucket=$(tf base output -raw models_bucket)
     aws eks update-kubeconfig --name bsl --region "$REGION" --alias "$CTX" >/dev/null
     echo "== nodes and pods"
     kubectl --context "$CTX" get nodes -o wide | mask
@@ -148,11 +225,20 @@ check() {
         -o jsonpath='{range .items[*].spec.containers[*]}{.image}{"\n"}{end}' | sort -u | mask
     echo "== migrations on RDS"
     k logs job/bsl-migrate --tail=3
+    echo "== Pod Identity: the API's ServiceAccount has an IAM role, and no keys"
+    aws eks list-pod-identity-associations --cluster-name bsl --region "$REGION" \
+        --query 'associations[].[namespace, serviceAccount]' --output text
+    echo "model sync (sidecar):"
+    k logs deploy/bsl-serve -c sync --tail=2
+    echo "what the role allows, tried from inside an API pod:"
+    permissions || rc=1
     echo "== the API, through kubectl port-forward (no load balancer)"
     k port-forward svc/bsl-serve 18080:80 >/dev/null 2>&1 &
     pf=$!
     for _ in $(seq 1 30); do curl -fsS -o /dev/null http://localhost:18080/health 2>/dev/null && break; sleep 1; done
-    requests http://localhost:18080 || rc=$?
+    requests http://localhost:18080 || rc=1
+    echo "== the request log in S3: 100 trips, about 10% of them logged"
+    request_log http://localhost:18080 "$bucket" || rc=1
     kill "$pf" 2>/dev/null || true
     [ "$rc" -eq 0 ] && echo "== all session checks passed" || echo "== session checks FAILED"
     return "$rc"
@@ -215,6 +301,15 @@ case "${1:-}" in
         for o in models_bucket ecr_repository_url github_role_arn; do
             printf '%-20s %s\n' "$o" "$(tf base output -raw "$o")"
         done | mask ;;
+    models)
+        publish_models "$(models_bucket)"
+        session_up && echo "the running session's pods pick up a new champion within 5 minutes" || true ;;
+    logs)
+        bucket=$(models_bucket)
+        mkdir -p data/live-eks
+        aws s3 sync "s3://$bucket/live/" data/live-eks/ --exclude '_checks/*' --only-show-errors | mask
+        echo "$(find data/live-eks -name 'part-*.parquet' | wc -l) request-log files in data/live-eks"
+        echo "live drift on them:  BSL_LOG_DIR=data/live-eks uv run python src/bsl/live_drift.py 7" ;;
     images)
         # shellcheck disable=SC2016  # backticks are JMESPath literals, not shell
         aws ecr describe-images --repository-name batch-scoring-lab --region "$REGION" --output table \
@@ -244,5 +339,5 @@ case "${1:-}" in
         if session_up; then echo "a practice session is running (about \$0.20 an hour): scripts/aws.sh down ends it"
         else echo "no practice session running"; fi
         leftovers || true ;;
-    *) sed -n '2,17p' "$0"; exit 1 ;;
+    *) sed -n '2,18p' "$0"; exit 1 ;;
 esac

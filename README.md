@@ -126,12 +126,13 @@ src/bsl/
   backtest_derived.py   time-band, zone-median and holiday backtest
   db.py         PostgreSQL prediction store: bookings, predictions, outcomes
   migrate.py    schema migrations (Alembic, src/bsl/migrations), run once per deployment
+  s3store.py    S3 locations (s3://bucket/prefix) and one client per process
 scripts/zone_centroids.py            zone centres from the TLC shapefile (run once)
 scripts/run_cycle.sh                  local cron alternative (lock, logging)
 scripts/kind.sh                       local Kubernetes: cluster, images, chart, checks
-scripts/aws.sh                        AWS foundations with Terraform: plan, apply, outputs, destroy
+scripts/aws.sh                        AWS with Terraform: permanent layer, practice sessions, models and logs in S3
 infra/                                Terraform: state bucket (bootstrap); models bucket, ECR, GitHub role (base);
-                                      practice session: VPC, EKS, RDS (cluster)
+                                      practice session: VPC, EKS, RDS, Pod Identity (cluster)
 deploy/chart/                         Helm chart: API + model-sync sidecar, autoscaling, cycle CronJob,
                                       migration Job, PostgreSQL for kind
 .github/workflows/monthly-cycle.yml   scheduled production run
@@ -214,7 +215,7 @@ CI runs the same `scripts/kind.sh all` on a throwaway cluster for every pull req
 
 ## AWS foundations
 
-`infra/` describes the AWS side in Terraform (region `eu-west-1`): a private, versioned S3 bucket for model bundles, an ECR registry with immutable release tags, basic vulnerability scanning and a cap on stored images, and an IAM role for GitHub Actions. Each release pushes both images to ECR as well as GHCR. The workflow signs in through OIDC: GitHub signs a short-lived token for the job, AWS checks that it comes from this repository and a release tag, and grants one hour of push rights to that one registry. No AWS keys are stored anywhere. Terraform keeps its state in S3 with native locking; `scripts/aws.sh` applies a saved plan only after a typed yes and masks the account number in its output.
+`infra/` describes the AWS side in Terraform (region `eu-west-1`): a private, versioned S3 bucket for model bundles and the API's request log, an ECR registry with immutable release tags, basic vulnerability scanning and a cap on stored images, and an IAM role for GitHub Actions. Each release pushes both images to ECR as well as GHCR. The workflow signs in through OIDC: GitHub signs a short-lived token for the job, AWS checks that it comes from this repository and a release tag, and grants one hour of push rights to that one registry. No AWS keys are stored anywhere. Terraform keeps its state in S3 with native locking; `scripts/aws.sh` applies a saved plan only after a typed yes and masks the account number in its output.
 
 ```bash
 aws login --remote         # short-lived credentials for the command line
@@ -230,10 +231,13 @@ scripts/aws.sh github      # hand the role to the release workflow
 - **EKS:** the newest Kubernetes version EKS offers, standard support only, two `t3.small` nodes (eligible on the Free account plan) that pull from ECR, and Metrics Server as an EKS add-on for autoscaling. The person who runs Terraform is the cluster's administrator.
 - **RDS PostgreSQL 18:** encrypted, private, reachable only from the cluster's security group, TLS required. AWS generates the password and keeps it in Secrets Manager, so it never appears in Terraform's state; `scripts/aws.sh` passes it to the cluster as a Kubernetes Secret, through memory only.
 - **The chart** runs with the release's images from ECR and `postgres.enabled: false`. The API is reached with `kubectl port-forward`, so there is no load balancer to pay for or to forget; the migration Job builds the schema on RDS.
+- **Models and the request log in S3, with EKS Pod Identity:** `scripts/aws.sh` publishes the state branch's models to the bucket, bundles first and the `CHAMPION` pointer last. The sidecar copies the champion's bundle from there, and the API writes its sampled request log there by day, so the log outlives the pods. The pods run as the ServiceAccount `bsl-serve`, which a Pod Identity association links to an IAM role: read `models/`, add to `live/`, nothing else. The pods hold no keys; the node's Pod Identity agent hands them short-lived credentials and renews them. The checks try each permission from inside a pod, the forbidden ones included. S3 traffic goes through a free gateway endpoint, and request logs expire after 90 days.
 
 ```bash
 scripts/aws.sh up          # about 15 minutes; asks before creating anything
 scripts/aws.sh status      # is a session running?
+scripts/aws.sh models      # publish a new champion; running pods pick it up within 5 minutes
+scripts/aws.sh logs        # the request log, downloaded to data/live-eks for live drift
 scripts/aws.sh down        # asks, deletes, then checks that nothing billable is left
 ```
 
@@ -262,7 +266,7 @@ Gitflow: `feature/*` into `develop`, `release/*` into `main` with a tag, back-me
 
 ## Roadmap
 
-- Object storage (S3/R2) instead of the state branch and artifacts
+- The production cycle publishing models to S3 itself (today the state branch is the source and `scripts/aws.sh models` copies it)
 - Linting (ruff) in CI
 - Drift reference: previous month or same month last year, instead of the champion's training month
 - Promotion on decay: deferred, since retraining alone could not fix the 2025–2026 decay
