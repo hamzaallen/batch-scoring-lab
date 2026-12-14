@@ -1,6 +1,6 @@
 [project]
 name = "batch-scoring-lab"
-version = "0.23.0"
+version = "0.23.1"
 description = "Monthly batch ML pipeline for NYC taxi trip duration: data contracts, drift monitoring, champion/challenger retraining"
 readme = "README.md"
 authors = [
